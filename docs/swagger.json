@@ -1,0 +1,1582 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "panhgyrtzhs.gr - API",
+    "version": "1.0.0",
+    "description": "Unified API for panhgyrtzhs.gr covering guests, users, providers and administrators: browsing and registration, account management, reservations, payments, interest and ratings, provider event management and subscriptions, and administrative moderation.\n"
+  },
+  "servers": [
+    {
+      "url": "https://panhgyrtzhs.gr"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Events",
+      "description": "Browsing and discovering events (guest)"
+    },
+    {
+      "name": "Auth",
+      "description": "Authentication and registration"
+    },
+    {
+      "name": "Account",
+      "description": "User account management"
+    },
+    {
+      "name": "Recommendations",
+      "description": "Recommended events"
+    },
+    {
+      "name": "MyEvents",
+      "description": "The user's personal events list"
+    },
+    {
+      "name": "Interest",
+      "description": "Declaring interest in events"
+    },
+    {
+      "name": "Payments",
+      "description": "User payments for events"
+    },
+    {
+      "name": "Reservations",
+      "description": "Event reservations"
+    },
+    {
+      "name": "PastEvents",
+      "description": "Rating past events"
+    },
+    {
+      "name": "Provider",
+      "description": "Provider event management and subscriptions"
+    },
+    {
+      "name": "Admin",
+      "description": "Administrative moderation"
+    }
+  ],
+  "paths": {
+    "/events": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Search events with filters (location, date, category, price)",
+        "description": "Returns events matching the guest's filter preferences.",
+        "operationId": "getEvents",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "maxPrice",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EventListOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/events/{eventid}": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Get event details",
+        "operationId": "getEventDetails",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/EventId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EventOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/best-events": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Best events of the previous week",
+        "operationId": "getBestEvents",
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "week"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EventListOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/recommendations/events": {
+      "get": {
+        "tags": [
+          "Recommendations"
+        ],
+        "summary": "Recommended events (generic, no specific user)",
+        "operationId": "getRecommendedEvents",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EventListOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/login": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Authenticate a user or potential provider",
+        "description": "Logs in an existing user (UserEntity) or potential provider (PotentialProviderEntity) using email and password.\n",
+        "operationId": "login",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "password"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "example": "user@panhgyrtzhs.gr"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/events/usersignup": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Guest signup",
+        "description": "Registers a new guest as a user.",
+        "operationId": "signup",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "password"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/providersignup": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Guest signup as a potential provider",
+        "description": "Registers a new guest as a potential provider, pending admin approval.",
+        "operationId": "providerSignup",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "area",
+                  "fullName",
+                  "email",
+                  "phone",
+                  "password",
+                  "organization",
+                  "verificationFiles"
+                ],
+                "properties": {
+                  "area": {
+                    "type": "string"
+                  },
+                  "fullName": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "phone": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 8
+                  },
+                  "organization": {
+                    "type": "string"
+                  },
+                  "verificationFiles": {
+                    "type": "array",
+                    "description": "References (e.g. URLs) to the uploaded verification documents.",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/SubmissionAccepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/users/{userid}": {
+      "put": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Edit the user's account information",
+        "description": "Updates a user's private information (email, password and/or username). Any subset of the fields may be provided. Handled by the AccountSettingsController.\n",
+        "operationId": "updateUserAccount",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "minProperties": 1,
+                "properties": {
+                  "new_email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "new_password": {
+                    "type": "string",
+                    "format": "password"
+                  },
+                  "new_username": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Delete the user's account",
+        "description": "Permanently deletes a user's account. Handled by the AccountSettingsController.\n",
+        "operationId": "deleteUserAccount",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/users/{userid}/recommendations/events": {
+      "get": {
+        "tags": [
+          "Recommendations"
+        ],
+        "summary": "Get recommended events for a user",
+        "description": "Returns the list of events recommended for the given user, computed via the HomePageController / RecommendationProxy.\n",
+        "operationId": "getUserRecommendedEvents",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EventListOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/users/{userid}/my-events": {
+      "get": {
+        "tags": [
+          "MyEvents"
+        ],
+        "summary": "Get the user's \"my events\" list",
+        "description": "Returns the list of events in the user's personal list (purchased, reserved, or interested). Handled by MyEventsController.\n",
+        "operationId": "getMyEvents",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EventListOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "MyEvents"
+        ],
+        "summary": "Add an event to the user's \"my events\" list",
+        "description": "Adds an event to the user's personal list, tagged as purchased, reserved, or interested. Coordinated by MyEventsController together with the Reservation, Payment and EventDetails controllers.\n",
+        "operationId": "addMyEvent",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurchasedReservedInterestedEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/users/{userid}/events/{eventid}": {
+      "put": {
+        "tags": [
+          "Interest"
+        ],
+        "summary": "Declare interest in an event",
+        "description": "Allows a user to declare (or withdraw) interest in an event. Handled by the EventDetailsController.\n",
+        "operationId": "declareInterest",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "$ref": "#/components/parameters/EventId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "interest"
+                ],
+                "properties": {
+                  "interest": {
+                    "type": "boolean",
+                    "example": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/users/{userid}/events/{eventid}/payment": {
+      "post": {
+        "tags": [
+          "Payments"
+        ],
+        "summary": "Prepay for an event",
+        "description": "Allows a user to prepay (purchase tickets in advance) for an event. Handled by the EventDetailsController.\n",
+        "operationId": "prepayForEvent",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "$ref": "#/components/parameters/EventId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "numberOfTickets",
+                  "paymentMethod"
+                ],
+                "properties": {
+                  "numberOfTickets": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 2
+                  },
+                  "paymentMethod": {
+                    "$ref": "#/components/schemas/PaymentMethod"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/users/{userid}/events/{eventid}/reservation": {
+      "post": {
+        "tags": [
+          "Reservations"
+        ],
+        "summary": "Reserve a spot for an event",
+        "description": "Allows a user to make a reservation for an event. Handled by the ReservationController.\n",
+        "operationId": "reserveEvent",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "$ref": "#/components/parameters/EventId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "numberOfTickets"
+                ],
+                "properties": {
+                  "numberOfTickets": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 2
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/users/{userid}/past-events/{eventid}": {
+      "put": {
+        "tags": [
+          "PastEvents"
+        ],
+        "summary": "Rate a past event",
+        "description": "Allows a user to submit or update their rating for a past event they attended. Handled by the PastEventController.\n",
+        "operationId": "ratePastEvent",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "$ref": "#/components/parameters/EventId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "rating"
+                ],
+                "properties": {
+                  "rating": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5,
+                    "example": 4
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/providers/{providerid}/events": {
+      "post": {
+        "tags": [
+          "Provider"
+        ],
+        "summary": "Create a new event",
+        "description": "Creates a new event for the specified provider, pending admin approval.",
+        "operationId": "createEvent",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProviderId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/SubmissionAccepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/providers/{providerid}/events/{eventid}": {
+      "put": {
+        "tags": [
+          "Provider"
+        ],
+        "summary": "Update an existing event",
+        "description": "Edits an existing event. The updated event re-enters admin approval.",
+        "operationId": "updateEvent",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProviderId"
+          },
+          {
+            "$ref": "#/components/parameters/EventId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/SubmissionAccepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Provider"
+        ],
+        "summary": "Delete an existing event",
+        "operationId": "deleteEvent",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProviderId"
+          },
+          {
+            "$ref": "#/components/parameters/EventId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/providers/{providerid}/subscription": {
+      "post": {
+        "tags": [
+          "Provider"
+        ],
+        "summary": "Pay for a subscription",
+        "description": "Allows a provider to pay for a subscription.",
+        "operationId": "paySubscription",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProviderId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "paymentMethod"
+                ],
+                "properties": {
+                  "paymentMethod": {
+                    "$ref": "#/components/schemas/PaymentMethod"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Provider"
+        ],
+        "summary": "Cancel or reactivate a subscription",
+        "description": "Updates the active state of a provider's subscription.",
+        "operationId": "cancelSubscription",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProviderId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "isActive"
+                ],
+                "properties": {
+                  "isActive": {
+                    "type": "boolean",
+                    "example": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/users": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "List all users, providers and admins",
+        "operationId": "getAllUsers",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/UserListOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/users/{userid}/status": {
+      "put": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Ban or unban a user or provider",
+        "operationId": "setUserBanStatus",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "isBanned"
+                ],
+                "properties": {
+                  "isBanned": {
+                    "type": "boolean",
+                    "example": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/providers/registration-requests": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "List potential provider registration requests",
+        "operationId": "getRegistrationRequests",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/RegistrationRequestListOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/providers/registration-requests/{requestid}/documents": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Get a registration request's documents",
+        "operationId": "getRegistrationRequestDocuments",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/DocumentListOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/providers/registration-requests/{requestid}/status": {
+      "put": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Approve or reject a potential provider request",
+        "operationId": "setRegistrationRequestStatus",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "$ref": "#/components/schemas/ApprovalStatus"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/events/pending": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "List pending event posts",
+        "operationId": "getPendingEvents",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EventListOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/events/{eventid}/status": {
+      "put": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Approve or reject a provider's event post",
+        "operationId": "setEventStatus",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/EventId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "$ref": "#/components/schemas/ApprovalStatus"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "UserId": {
+        "name": "userid",
+        "in": "path",
+        "required": true,
+        "description": "Identifier of the user",
+        "schema": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "EventId": {
+        "name": "eventid",
+        "in": "path",
+        "required": true,
+        "description": "Identifier of the event",
+        "schema": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "ProviderId": {
+        "name": "providerid",
+        "in": "path",
+        "required": true,
+        "description": "Identifier of the provider",
+        "schema": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "RequestId": {
+        "name": "requestid",
+        "in": "path",
+        "required": true,
+        "description": "Identifier of the provider registration request",
+        "schema": {
+          "type": "integer",
+          "format": "int64"
+        }
+      }
+    },
+    "schemas": {
+      "EventEntity": {
+        "type": "object",
+        "required": [
+          "eventID",
+          "eventTitle",
+          "date",
+          "category"
+        ],
+        "properties": {
+          "eventID": {
+            "type": "integer",
+            "format": "int64",
+            "example": 101
+          },
+          "eventTitle": {
+            "type": "string",
+            "example": "Summer Music Festival"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-07-15"
+          },
+          "time": {
+            "type": "string",
+            "example": "20:30"
+          },
+          "imgEvent": {
+            "type": "string",
+            "format": "uri",
+            "description": "URL pointing to the event image"
+          },
+          "location": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "price": {
+            "type": "number",
+            "format": "double",
+            "example": 25
+          },
+          "capacity": {
+            "type": "integer",
+            "example": 500
+          },
+          "ticketsSold": {
+            "type": "integer",
+            "example": 120
+          },
+          "rating": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "maximum": 5,
+            "example": 4.2
+          },
+          "category": {
+            "$ref": "#/components/schemas/EventCategory"
+          }
+        }
+      },
+      "EventInput": {
+        "type": "object",
+        "description": "Writable fields used to create or update an event.",
+        "required": [
+          "eventTitle",
+          "date",
+          "time",
+          "imgEvent",
+          "location",
+          "region",
+          "price",
+          "capacity",
+          "category"
+        ],
+        "properties": {
+          "eventTitle": {
+            "type": "string",
+            "example": "Live Concert"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-06-15"
+          },
+          "time": {
+            "type": "string",
+            "example": "21:30"
+          },
+          "imgEvent": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://example.com/image.jpg"
+          },
+          "location": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "price": {
+            "type": "number",
+            "format": "double",
+            "example": 15.5
+          },
+          "capacity": {
+            "type": "integer",
+            "example": 500
+          },
+          "category": {
+            "$ref": "#/components/schemas/EventCategory"
+          },
+          "description": {
+            "type": "string",
+            "example": "A wonderful concert under the stars."
+          }
+        }
+      },
+      "EventCategory": {
+        "type": "string",
+        "description": "Category of the event. (Replace with your allowed values.)"
+      },
+      "PurchasedReservedInterestedEvent": {
+        "type": "object",
+        "description": "A reference to an event in a user's personal list, together with its relationship status — whether the user purchased it, reserved it, or is interested.\n",
+        "required": [
+          "eventId",
+          "status"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "integer",
+            "format": "int64",
+            "example": 101
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PURCHASED",
+              "RESERVED",
+              "INTERESTED"
+            ],
+            "example": "RESERVED"
+          }
+        }
+      },
+      "PaymentMethod": {
+        "type": "string",
+        "description": "Accepted payment methods.",
+        "enum": [
+          "CARD",
+          "PAYPAL",
+          "BANK_TRANSFER"
+        ],
+        "example": "CARD"
+      },
+      "ApprovalStatus": {
+        "type": "string",
+        "description": "Lifecycle status shared by provider registration requests and event posts. The admin sets APPROVED or REJECTED; PENDING is the initial state.\n",
+        "enum": [
+          "PENDING",
+          "APPROVED",
+          "REJECTED"
+        ],
+        "example": "PENDING"
+      },
+      "UserAccount": {
+        "type": "object",
+        "description": "An account in the system (user, provider or admin).",
+        "required": [
+          "id",
+          "email",
+          "role",
+          "isBanned"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "username": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "role": {
+            "$ref": "#/components/schemas/UserRole"
+          },
+          "isBanned": {
+            "type": "boolean"
+          }
+        }
+      },
+      "UserRole": {
+        "type": "string",
+        "enum": [
+          "USER",
+          "PROVIDER",
+          "ADMIN"
+        ]
+      },
+      "RegistrationRequest": {
+        "type": "object",
+        "description": "A potential provider's registration request.",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "providerName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApprovalStatus"
+          }
+        }
+      },
+      "ProviderDocument": {
+        "type": "object",
+        "description": "A document submitted with a registration request.",
+        "required": [
+          "id",
+          "name",
+          "url"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      }
+    },
+    "responses": {
+      "Success": {
+        "description": "Operation completed successfully"
+      },
+      "SubmissionAccepted": {
+        "description": "Submitted successfully. Pending admin approval.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "type": "string",
+                  "example": "Your submission has been received successfully."
+                },
+                "status": {
+                  "$ref": "#/components/schemas/ApprovalStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "EventOk": {
+        "description": "A single event retrieved successfully",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/EventEntity"
+            }
+          }
+        }
+      },
+      "EventListOk": {
+        "description": "Events retrieved successfully",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/EventEntity"
+              }
+            }
+          }
+        }
+      },
+      "UserListOk": {
+        "description": "Accounts retrieved successfully",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/UserAccount"
+              }
+            }
+          }
+        }
+      },
+      "RegistrationRequestListOk": {
+        "description": "Registration requests retrieved successfully",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/RegistrationRequest"
+              }
+            }
+          }
+        }
+      },
+      "DocumentListOk": {
+        "description": "Documents retrieved successfully",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/ProviderDocument"
+              }
+            }
+          }
+        }
+      },
+      "BadRequest": {
+        "description": "Invalid input"
+      },
+      "NotFound": {
+        "description": "Data point not found"
+      },
+      "Timeout": {
+        "description": "Request timeout / network error"
+      },
+      "Conflict": {
+        "description": "Conflict — the event is full / no capacity available"
+      }
+    }
+  }
+}
