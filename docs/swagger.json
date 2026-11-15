@@ -8,6 +8,9 @@
   "servers": [
     {
       "url": "https://panhgyrtzhs.gr"
+    },
+    {
+      "url": "http://localhost:3000"
     }
   ],
   "tags": [
@@ -1228,7 +1231,9 @@
           "eventID",
           "eventTitle",
           "date",
-          "category"
+          "category",
+          "status",
+          "providerId"
         ],
         "properties": {
           "eventID": {
@@ -1239,6 +1244,12 @@
           "eventTitle": {
             "type": "string",
             "example": "Summer Music Festival"
+          },
+          "providerId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Identifier of the provider (UserAccount.id with role PROVIDER) who owns this event.",
+            "example": 201
           },
           "provider": {
             "type": "string"
@@ -1288,6 +1299,9 @@
           },
           "category": {
             "$ref": "#/components/schemas/EventCategory"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApprovalStatus"
           }
         }
       },
@@ -1350,7 +1364,15 @@
       },
       "EventCategory": {
         "type": "string",
-        "description": "Category of the event. (Replace with your allowed values.)"
+        "description": "Category of the event.",
+        "enum": [
+          "MUSIC",
+          "FOOD",
+          "TRADITIONAL",
+          "CULTURAL",
+          "OTHER"
+        ],
+        "example": "TRADITIONAL"
       },
       "PurchasedReservedInterestedEvent": {
         "type": "object",
@@ -1463,12 +1485,19 @@
         "required": [
           "id",
           "name",
-          "url"
+          "url",
+          "requestId"
         ],
         "properties": {
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "requestId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Identifier of the registration request this document belongs to.",
+            "example": 1
           },
           "name": {
             "type": "string"
