@@ -8,3 +8,15 @@ export function getNextId(collection, idField = 'id') {
   if (collection.length === 0) return 1;
   return Math.max(...collection.map((item) => item[idField])) + 1;
 }
+
+/**
+ * Wraps an async Express route handler so that rejected promises/thrown errors
+ * are forwarded to the centralized error-handling middleware via next().
+ * @param {Function} fn - async (req, res, next) => void
+ * @returns {import('express').RequestHandler}
+ */
+export function asyncHandler(fn) {
+  return (req, res, next) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
