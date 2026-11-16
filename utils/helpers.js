@@ -1,3 +1,5 @@
+import { AppError } from '../middleware/errorHandler.js';
+
 /**
  * Computes the next sequential integer id for a mock-data collection.
  * @param {Array<Object>} collection - array of objects with a numeric id-like field
@@ -7,6 +9,18 @@
 export function getNextId(collection, idField = 'id') {
   if (collection.length === 0) return 1;
   return Math.max(...collection.map((item) => item[idField])) + 1;
+}
+
+/**
+ * Placeholder route handler for documented endpoints that are not implemented yet.
+ * Responds 501 NOT_IMPLEMENTED through the error handler.
+ * @param {string} feature - human-readable name, e.g. "Account update"
+ * @returns {import('express').RequestHandler}
+ */
+export function notImplemented(feature) {
+  return (req, res, next) => {
+    next(new AppError(`${feature} is not implemented yet.`, 501, 'NOT_IMPLEMENTED'));
+  };
 }
 
 /**

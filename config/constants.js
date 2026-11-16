@@ -14,6 +14,20 @@ export const UserRole = Object.freeze({
   ADMIN: 'ADMIN',
 });
 
+/** Event categories (EventCategory in docs/swagger.json). */
+export const EventCategory = Object.freeze({
+  MUSIC: 'MUSIC',
+  FOOD: 'FOOD',
+  TRADITIONAL: 'TRADITIONAL',
+  CULTURAL: 'CULTURAL',
+  OTHER: 'OTHER',
+});
+
+/** Limits for the public event search (GET /events). */
+export const EventSearchRules = Object.freeze({
+  LOCATION_MAX_LENGTH: 100,
+});
+
 export const PaymentMethod = Object.freeze({
   CARD: 'CARD',
   PAYPAL: 'PAYPAL',
@@ -24,4 +38,32 @@ export const MyEventStatus = Object.freeze({
   PURCHASED: 'PURCHASED',
   RESERVED: 'RESERVED',
   INTERESTED: 'INTERESTED',
+});
+
+/**
+ * Limits for event deletion requests (provider reason and admin note).
+ */
+export const DeletionRequestRules = Object.freeze({
+  REASON_MAX_LENGTH: 1000,
+  ADMIN_NOTE_MAX_LENGTH: 1000,
+});
+
+/**
+ * Credential rules shared by request validation (utils/validators.js) and the
+ * Better Auth configuration (config/auth.js), so both always enforce the same limits.
+ * USERNAME_PATTERN matches Better Auth's username plugin default (letters, digits, "_" and ".").
+ */
+export const AuthRules = Object.freeze({
+  USERNAME_MIN_LENGTH: 3,
+  USERNAME_MAX_LENGTH: 30,
+  USERNAME_PATTERN: /^[a-zA-Z0-9_.]+$/,
+  PASSWORD_MIN_LENGTH: 8,
+  PASSWORD_MAX_LENGTH: 128,
+  EMAIL_MAX_LENGTH: 254,
+  VERIFICATION_TOKEN_EXPIRES_IN_SECONDS: 60 * 60,
+  PASSWORD_RESET_TOKEN_EXPIRES_IN_SECONDS: 60 * 60,
+  /** Accounts whose email is still unverified after this long are deleted (frees email + username). */
+  UNVERIFIED_ACCOUNT_TTL_MS: 24 * 60 * 60 * 1000,
+  /** How often the unverified-account cleanup runs (server.js). */
+  UNVERIFIED_CLEANUP_INTERVAL_MS: 15 * 60 * 1000,
 });
