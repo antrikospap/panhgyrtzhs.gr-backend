@@ -3,8 +3,7 @@ import { events } from '../data/events.js';
 import { users } from '../data/users.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import { AppError } from '../middleware/errorHandler.js';
-import { asyncHandler } from '../middleware/asyncHandler.js';
-import { getNextId } from '../utils/helpers.js';
+import { asyncHandler, getNextId } from '../utils/helpers.js';
 import { ApprovalStatus, UserRole } from '../config/constants.js';
 
 /**
@@ -201,7 +200,7 @@ export const setRegistrationRequestStatus = asyncHandler(async (req, res) => {
 
   // If approved, automatically provision the provider user entity
   if (status === ApprovalStatus.APPROVED) {
-    const newUserId = getNextId(users);
+    const newUserId = String(getNextId(users));
     users.push({
       id: newUserId,
       username: request.providerName.toLowerCase().replace(/\s+/g, '_'),

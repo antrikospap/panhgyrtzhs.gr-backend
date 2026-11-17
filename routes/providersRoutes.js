@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import * as providersController from '../controllers/providersController.js';
+import * as eventDeletionController from '../controllers/eventDeletionController.js';
 import { auth } from '../middleware/auth.js';
 import { validate } from '../middleware/validation.js';
 import { isNonEmptyString, isValidEmail } from '../utils/validators.js';
@@ -51,6 +52,13 @@ router.put('/providers/:providerid/events/:eventid', auth, providersController.u
 router.delete('/providers/:providerid/events/:eventid', auth, providersController.deleteEvent);
 
 /**
+ * @route   POST /providers/{providerid}/events/{eventid}/deletion-request
+ * @desc    Provider requests deletion of an already APPROVED event
+ * @access  Private (Provider)
+ */
+router.post('/providers/:providerid/events/:eventid/deletion-request', auth, eventDeletionController.requestEventDeletion);
+
+/**
  * @route   POST /providers/{providerid}/subscription
  * @desc    Create / save a provider subscription plan
  * @access  Private (Provider)
@@ -84,5 +92,19 @@ router.get('/providers/registration-requests/{requestid}/documents', auth, provi
  * @access  Private (Admin)
  */
 router.put('/providers/registration-requests/{requestid}/status', auth, providersController.setRegistrationRequestStatus);
+
+/**
+ * @route   GET /admin/event-deletion-requests
+ * @desc    Retrieve all event deletion requests for admin review
+ * @access  Private (Admin)
+ */
+router.get('/admin/event-deletion-requests', auth, eventDeletionController.getEventDeletionRequests);
+
+/**
+ * @route   PUT /admin/event-deletion-requests/{requestid}/status
+ * @desc    Admin reviews (approves or rejects) an event deletion request
+ * @access  Private (Admin)
+ */
+router.put('/admin/event-deletion-requests/:requestid/status', auth, eventDeletionController.reviewEventDeletionRequest);
 
 export default router;
