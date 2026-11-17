@@ -220,7 +220,7 @@ export const setRegistrationRequestStatus = asyncHandler(async (req, res) => {
 
   // If approved, automatically provision the provider user entity
   if (status === ApprovalStatus.APPROVED) {
-    const newUserId = String(getNextId(users));
+    const newUserId = getNextId(users);
     users.push({
       id: newUserId,
       username: request.providerName.toLowerCase().replace(/\s+/g, '_'),
