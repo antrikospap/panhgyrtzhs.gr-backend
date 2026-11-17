@@ -1,15 +1,22 @@
 import { Router } from 'express';
 import * as providersController from '../controllers/providersController.js';
 import * as eventDeletionController from '../controllers/eventDeletionController.js';
-import { auth } from '../middleware/auth.js';
+import { requireAuth, requireRole, requireSelfOrAdmin, methodNotAllowed } from '../middleware/auth.js';
 import { validate } from '../middleware/validation.js';
-import { isNonEmptyString, isValidEmail } from '../utils/validators.js';
+import { isNonEmptyString, isValidEmail, isPositiveIntegerString, isTextUpTo } from '../utils/validators.js';
+import { UserRole, DeletionRequestRules } from '../config/constants.js';
 
 /**
  * Providers router — manages provider signup, events, subscriptions, 
- * and admin registration request moderation based on UML class specifications (Role D).
+ * event deletion requests, and admin registration/deletion moderation.
  */
 const router = Router();
+
+const providerOnly = [requireAuth, requireRole(UserRole.PROVIDER, UserRole.ADMIN), requireSelfOrAdmin('providerid')];
+
+const idParam = (name) => ({
+  [name]: { required: true, validator: isPositiveIntegerString, message: `"${name}" must be a positive integer.` },
+});
 
 /**
  * @route   POST /providersignup
@@ -31,80 +38,143 @@ router.post(
 );
 
 /**
+ * Provider Home landing page placeholder
+ */
+const PROVIDER_HOME = '/providers/:providerid(\\d+)';
+router.all(PROVIDER_HOME, ...providerOnly);
+router.get(PROVIDER_HOME, providersController.getProviderHome);
+router.all(PROVIDER_HOME, methodNotAllowed('GET', 'HEAD'));
+
+/**
  * @route   POST /providers/{providerid}/events
- * @desc    Create a new provider event
  * @access  Private (Provider)
  */
-router.post('/providers/:providerid/events', auth, providersController.createProviderEvent);
+router.post(
+  '/providers/:providerid/events', 
+  ...providerOnly, 
+  validate('params', idParam('providerid')), 
+  providersController.createProviderEvent
+);
 
 /**
  * @route   PUT /providers/{providerid}/events/{eventid}
- * @desc    Update an existing provider event
  * @access  Private (Provider)
  */
-router.put('/providers/:providerid/events/:eventid', auth, providersController.updateEvent);
+router.put(
+  '/providers/:providerid/events/:eventid', 
+  ...providerOnly, 
+  validate('params', { ...idParam('providerid'), ...idParam('eventid') }), 
+  providersController.updateEvent
+);
 
 /**
  * @route   DELETE /providers/{providerid}/events/{eventid}
- * @desc    Delete a provider event
  * @access  Private (Provider)
  */
-router.delete('/providers/:providerid/events/:eventid', auth, providersController.deleteEvent);
+router.delete(
+  '/providers/:providerid/events/:eventid', 
+  ...providerOnly, 
+  validate('params', { ...idParam('providerid'), ...idParam('eventid') }), 
+  providersController.deleteEvent
+);
 
 /**
  * @route   POST /providers/{providerid}/events/{eventid}/deletion-request
- * @desc    Provider requests deletion of an already APPROVED event
  * @access  Private (Provider)
  */
-router.post('/providers/:providerid/events/:eventid/deletion-request', auth, eventDeletionController.requestEventDeletion);
+router.post(
+  '/providers/:providerid/events/:eventid/deletion-request',
+  ...providerOnly,
+  validate('params', { ...idParam('providerid'), ...idParam('eventid') }),
+  validate('body', {
+    reason: {
+      required: true,
+      validator: isTextUpTo(DeletionRequestRules?.REASON_MAX_LENGTH || 200),
+      message: 'A valid reason for deletion is required.',
+    },
+  }),
+  eventDeletionController.requestEventDeletion
+);
+
+/**
+ * @route   GET /providers/{providerid}/deletion-requests
+ * @access  Private (Provider)
+ */
+router.get(
+  '/providers/:providerid/deletion-requests',
+  ...providerOnly,
+  validate('params', idParam('providerid')),
+  eventDeletionController.listProviderDeletionRequests
+);
 
 /**
  * @route   POST /providers/{providerid}/subscription
- * @desc    Create / save a provider subscription plan
  * @access  Private (Provider)
  */
-router.post('/providers/:providerid/subscription', auth, providersController.createSubscription);
+router.post(
+  '/providers/:providerid/subscription', 
+  ...providerOnly, 
+  validate('params', idParam('providerid')), 
+  providersController.createSubscription
+);
 
 /**
  * @route   PUT /providers/{providerid}/subscription
- * @desc    Update a provider subscription plan or status
  * @access  Private (Provider)
  */
-router.put('/providers/:providerid/subscription', auth, providersController.updateSubscription);
+router.put(
+  '/providers/:providerid/subscription', 
+  ...providerOnly, 
+  validate('params', idParam('providerid')), 
+  providersController.updateSubscription
+);
 
 /**
  * @route   GET /providers/registration-requests
- * @desc    Retrieve all registration requests (Admin moderation)
  * @access  Private (Admin)
  */
-router.get('/providers/registration-requests', auth, providersController.getRegistrationRequests);
+router.get('/providers/registration-requests', requireAuth, requireRole(UserRole.ADMIN), providersController.getRegistrationRequests);
 
 /**
  * @route   GET /providers/registration-requests/{requestid}/documents
- * @desc    Retrieve verification documents for a registration request
  * @access  Private (Admin)
  */
-router.get('/providers/registration-requests/{requestid}/documents', auth, providersController.getRequestDocuments);
+router.get(
+  '/providers/registration-requests/:requestid/documents', 
+  requireAuth, 
+  requireRole(UserRole.ADMIN), 
+  validate('params', idParam('requestid')), 
+  providersController.getRequestDocuments
+);
 
 /**
  * @route   PUT /providers/registration-requests/{requestid}/status
- * @desc    Approve or reject a provider registration request
  * @access  Private (Admin)
  */
-router.put('/providers/registration-requests/{requestid}/status', auth, providersController.setRegistrationRequestStatus);
+router.put(
+  '/providers/registration-requests/:requestid/status', 
+  requireAuth, 
+  requireRole(UserRole.ADMIN), 
+  validate('params', idParam('requestid')), 
+  providersController.setRegistrationRequestStatus
+);
 
 /**
  * @route   GET /admin/event-deletion-requests
- * @desc    Retrieve all event deletion requests for admin review
  * @access  Private (Admin)
  */
-router.get('/admin/event-deletion-requests', auth, eventDeletionController.getEventDeletionRequests);
+router.get('/admin/event-deletion-requests', requireAuth, requireRole(UserRole.ADMIN), eventDeletionController.getEventDeletionRequests);
 
 /**
  * @route   PUT /admin/event-deletion-requests/{requestid}/status
- * @desc    Admin reviews (approves or rejects) an event deletion request
  * @access  Private (Admin)
  */
-router.put('/admin/event-deletion-requests/:requestid/status', auth, eventDeletionController.reviewEventDeletionRequest);
+router.put(
+  '/admin/event-deletion-requests/:requestid/status', 
+  requireAuth, 
+  requireRole(UserRole.ADMIN), 
+  validate('params', idParam('requestid')), 
+  eventDeletionController.reviewEventDeletionRequest
+);
 
 export default router;

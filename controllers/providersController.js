@@ -1,6 +1,7 @@
 import { registrationRequests, providerDocuments } from '../data/providersStore.js';
 import { events } from '../data/events.js';
 import { users } from '../data/users.js';
+import * as usersService from '../services/usersService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { asyncHandler, getNextId } from '../utils/helpers.js';
@@ -10,6 +11,25 @@ import { ApprovalStatus, UserRole } from '../config/constants.js';
  * Controller handling Provider operations, subscriptions, and registration requests moderation.
  * Aligned with the ProviderPackage and class diagram specifications.
  */
+
+/**
+ * GET /providers/{providerid} — provider landing page after login.
+ * PLACEHOLDER: returns the provider's profile until the provider dashboard is built.
+ */
+export const getProviderHome = asyncHandler(async (req, res) => {
+  const providerId = parseInt(req.params.providerid, 10);
+  
+  
+  const profile = usersService.getUserProfileById(providerId);
+
+  if (!profile) {
+    throw new AppError('Provider not found', 404, 'NOT_FOUND');
+  }
+
+  res.set('Cache-Control', 'no-store');
+  return res.status(200).json(successResponse({ placeholder: true, profile }, 'Provider home page (placeholder).'));
+});
+
 
 /**
  * 1. POST /providersignup - Submit a new potential provider registration request with mandatory documents
