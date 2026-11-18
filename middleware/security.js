@@ -31,8 +31,17 @@ function rateLimitHandler(message) {
 
 /**
  * Sets security-related HTTP headers (CSP, HSTS, frame protection, no X-Powered-By, ...).
+ * The CSP `upgrade-insecure-requests` directive is only sent when the API itself is served over
+ * https: on a local http server it makes the browser rewrite same-origin redirects (e.g. the 303
+ * after POST /login) to https://localhost, which does not exist.
  */
-export const securityHeaders = helmet();
+export const securityHeaders = helmet({
+  contentSecurityPolicy: {
+    directives: {
+      upgradeInsecureRequests: new URL(apiOrigin).protocol === 'https:' ? [] : null,
+    },
+  },
+});
 
 /**
  * Gzip-compresses response bodies. Clients can opt out with the `x-no-compression` header.
