@@ -1,18 +1,16 @@
-import { registrationRequests } from '../data/registrationRequests.js';
-import { providerDocuments } from '../data/providerDocuments.js';
 import { events } from '../data/events.js';
 import { users } from '../data/users.js';
 import * as usersService from '../services/usersService.js';
 import * as eventsService from '../services/eventsService.js';
 import * as eventDeletionService from '../services/eventDeletionService.js';
-import { successResponse, errorResponse } from '../utils/responses.js';
+import { successResponse } from '../utils/responses.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { asyncHandler, getNextId } from '../utils/helpers.js';
-import { ApprovalStatus, UserRole } from '../config/constants.js';
+import { ApprovalStatus } from '../config/constants.js';
 
 /**
- * Controller handling Provider operations, subscriptions, and registration requests moderation.
- * Aligned with the ProviderPackage and class diagram specifications.
+ * Controller handling provider operations: landing page, events and subscriptions.
+ * Provider sign-up and registration review live in providerRegistrationController.js.
  */
 
 /**
@@ -33,41 +31,6 @@ export const getProviderHome = asyncHandler(async (req, res) => {
   return res.status(200).json(successResponse({ placeholder: true, profile }, 'Provider home page (placeholder).'));
 });
 
-
-/**
- * 1. POST /providersignup - Submit a new potential provider registration request with mandatory documents
- */
-export const registerProvider = asyncHandler(async (req, res) => {
-  const { providerName, email, organization, phone, area, documents } = req.body;
-
-  // Verification documents are mandatory
-  if (!Array.isArray(documents) || documents.length === 0) {
-    throw new AppError('All required verification documents must be provided.', 400, 'VALIDATION_ERROR');
-  }
-
-  const newRequestId = getNextId(registrationRequests);
-  const newRequest = {
-    id: newRequestId,
-    providerName: providerName || organization,
-    email,
-    status: ApprovalStatus.PENDING,
-  };
-
-  registrationRequests.push(newRequest);
-
-  // Save mandatory verification documents
-  documents.forEach((doc) => {
-    const newDocId = getNextId(providerDocuments);
-    providerDocuments.push({
-      id: newDocId,
-      requestId: newRequestId,
-      name: doc.name || 'Verification Document',
-      url: doc.url || '',
-    });
-  });
-
-  return res.status(201).json(successResponse(newRequest, 'Registration request and documents submitted successfully.'));
-});
 
 /**
  * 2. POST /providers/{providerid}/events - Create an event by a provider (createProviderEvent)
@@ -187,54 +150,4 @@ export const updateSubscription = asyncHandler(async (req, res) => {
   };
 
   return res.json(successResponse(subscription, 'Subscription updated successfully.'));
-});
-
-/**
- * 7. GET /providers/registration-requests - Retrieve all registration requests (getRegistrationRequests)
- */
-export const getRegistrationRequests = asyncHandler(async (req, res) => {
-  return res.json(successResponse(registrationRequests, 'Registration requests retrieved successfully.'));
-});
-
-/**
- * 8. GET /providers/registration-requests/{requestid}/documents - Retrieve documents for a request (getRequestDocuments)
- */
-export const getRequestDocuments = asyncHandler(async (req, res) => {
-  const requestId = parseInt(req.params.requestid, 10);
-  const docs = providerDocuments.filter((d) => d.requestId === requestId);
-
-  return res.json(successResponse(docs, 'Documents retrieved successfully.'));
-});
-
-/**
- * 9. PUT /providers/registration-requests/{requestid}/status - Update registration request status (setRegistrationRequestStatus)
- */
-export const setRegistrationRequestStatus = asyncHandler(async (req, res) => {
-  const requestId = parseInt(req.params.requestid, 10);
-  const { status } = req.body;
-
-  const request = registrationRequests.find((r) => r.id === requestId);
-  if (!request) {
-    throw new AppError('Registration request not found', 404, 'NOT_FOUND');
-  }
-
-  request.status = status;
-
-  // If approved, automatically provision the provider user entity
-  if (status === ApprovalStatus.APPROVED) {
-    const newUserId = getNextId(users);
-    users.push({
-      id: newUserId,
-      username: request.providerName.toLowerCase().replace(/\s+/g, '_'),
-      email: request.email,
-      password: 'Provider123!',
-      role: UserRole.PROVIDER,
-      isBanned: false,
-      organization: request.providerName,
-      phone: '',
-      area: '',
-    });
-  }
-
-  return res.json(successResponse(request, `Request status updated to ${status}.`));
 });

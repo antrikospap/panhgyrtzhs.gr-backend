@@ -31,9 +31,6 @@ export const listDeletionRequests = asyncHandler(async (req, res) => {
   res.status(200).json(successResponse(result));
 });
 
-/** GET /admin/event-deletion-requests — admin: every request, no filter (same listing, George's route). */
-export const getEventDeletionRequests = listDeletionRequests;
-
 /** GET /events/deletion-requests/{requestid} — admin: one request with provider and event data. */
 export const getDeletionRequest = asyncHandler(async (req, res) => {
   const result = eventDeletionService.getDeletionRequest(Number(req.params.requestid));
@@ -47,6 +44,3 @@ export const reviewDeletionRequest = asyncHandler(async (req, res) => {
   const message = status === ApprovalStatus.APPROVED ? 'Request approved. The event has been deleted.' : 'Request rejected. The event was kept.';
   res.status(200).json(successResponse(result, message));
 });
-
-/** PUT /admin/event-deletion-requests/{requestid}/status — admin: same review, George's route. */
-export const reviewEventDeletionRequest = reviewDeletionRequest;

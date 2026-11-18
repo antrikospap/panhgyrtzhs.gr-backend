@@ -4,12 +4,13 @@ import * as eventDeletionController from '../controllers/eventDeletionController
 import * as providerRegistrationController from '../controllers/providerRegistrationController.js';
 import { requireAuth, requireRole, requireSelfOrAdmin, methodNotAllowed } from '../middleware/auth.js';
 import { rejectUnknownFields, validate } from '../middleware/validation.js';
-import { isNonEmptyString, isValidEmail, isPositiveIntegerString, isTextUpTo, isValidEnumValue } from '../utils/validators.js';
+import { isPositiveIntegerString, isTextUpTo, isValidEnumValue } from '../utils/validators.js';
 import { ApprovalStatus, UserRole, DeletionRequestRules, ProviderRegistrationRules } from '../config/constants.js';
 
 /**
- * Providers router — manages provider signup, events, subscriptions, 
- * event deletion requests, and admin registration/deletion moderation.
+ * Providers router — role D: provider events, subscriptions, event deletion requests and the
+ * admin review of provider registration requests. POST /providersignup lives in usersRoutes.js;
+ * the admin review of deletion requests lives in eventsRoutes.js (/events/deletion-requests).
  */
 const router = Router();
 
@@ -18,25 +19,6 @@ const providerOnly = [requireAuth, requireRole(UserRole.PROVIDER, UserRole.ADMIN
 const idParam = (name) => ({
   [name]: { required: true, validator: isPositiveIntegerString, message: `"${name}" must be a positive integer.` },
 });
-
-/**
- * @route   POST /providersignup
- * @desc    Submit a new provider registration request with mandatory documents
- * @access  Public
- */
-router.post(
-  '/providersignup',
-  validate('body', {
-    providerName: { required: true, validator: isNonEmptyString, message: 'Provider name is required.' },
-    email: { required: true, validator: isValidEmail, message: 'A valid email is required.' },
-    documents: {
-      required: true,
-      validator: (val) => Array.isArray(val) && val.length > 0,
-      message: 'Verification documents are required.',
-    },
-  }),
-  providersController.registerProvider
-);
 
 const adminOnly = [requireAuth, requireRole(UserRole.ADMIN)];
 
@@ -179,24 +161,6 @@ router.put(
   ...providerOnly, 
   validate('params', idParam('providerid')), 
   providersController.updateSubscription
-);
-
-/**
- * @route   GET /admin/event-deletion-requests
- * @access  Private (Admin)
- */
-router.get('/admin/event-deletion-requests', requireAuth, requireRole(UserRole.ADMIN), eventDeletionController.getEventDeletionRequests);
-
-/**
- * @route   PUT /admin/event-deletion-requests/{requestid}/status
- * @access  Private (Admin)
- */
-router.put(
-  '/admin/event-deletion-requests/:requestid/status', 
-  requireAuth, 
-  requireRole(UserRole.ADMIN), 
-  validate('params', idParam('requestid')), 
-  eventDeletionController.reviewEventDeletionRequest
 );
 
 export default router;
