@@ -5,7 +5,7 @@ import * as providerRegistrationController from '../controllers/providerRegistra
 import { requireAuth, requireRole, requireSelfOrAdmin, methodNotAllowed } from '../middleware/auth.js';
 import { rejectUnknownFields, validate } from '../middleware/validation.js';
 import { isPositiveIntegerString, isTextUpTo, isValidEnumValue } from '../utils/validators.js';
-import { ApprovalStatus, UserRole, DeletionRequestRules, ProviderRegistrationRules } from '../config/constants.js';
+import { ApprovalStatus, UserRole, DeletionRequestRules, PaymentMethod, ProviderRegistrationRules } from '../config/constants.js';
 
 /**
  * Providers router — role D: provider events, subscriptions, event deletion requests and the
@@ -146,10 +146,18 @@ router.get(
  * @access  Private (Provider)
  */
 router.post(
-  '/providers/:providerid/subscription', 
-  ...providerOnly, 
-  validate('params', idParam('providerid')), 
-  providersController.createSubscription
+  '/providers/:providerid/subscription',
+  ...providerOnly,
+  validate('params', idParam('providerid')),
+  rejectUnknownFields('body', ['paymentMethod']),
+  validate('body', {
+    paymentMethod: {
+      required: true,
+      validator: (value) => isValidEnumValue(value, PaymentMethod),
+      message: `paymentMethod must be one of ${Object.values(PaymentMethod).join(', ')}.`,
+    },
+  }),
+  providersController.createSubscription,
 );
 
 /**
@@ -157,10 +165,14 @@ router.post(
  * @access  Private (Provider)
  */
 router.put(
-  '/providers/:providerid/subscription', 
-  ...providerOnly, 
-  validate('params', idParam('providerid')), 
-  providersController.updateSubscription
+  '/providers/:providerid/subscription',
+  ...providerOnly,
+  validate('params', idParam('providerid')),
+  rejectUnknownFields('body', ['isActive']),
+  validate('body', {
+    isActive: { required: true, validator: (value) => typeof value === 'boolean', message: 'isActive must be true or false.' },
+  }),
+  providersController.updateSubscription,
 );
 
 export default router;

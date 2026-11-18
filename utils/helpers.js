@@ -11,6 +11,16 @@ export function getNextId(collection, idField = 'id') {
   return Math.max(...collection.map((item) => item[idField])) + 1;
 }
 
+const athensDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Athens' });
+
+/**
+ * Today's date in Greece as YYYY-MM-DD (event dates are local to Greece).
+ * @returns {string}
+ */
+export function todayInGreece() {
+  return athensDate.format(new Date());
+}
+
 /**
  * Placeholder route handler for documented endpoints that are not implemented yet.
  * Responds 501 NOT_IMPLEMENTED through the error handler.

@@ -140,3 +140,12 @@ export function isPhone(value) {
   const phone = value.trim();
   return /^[0-9+\-() ]{7,20}$/.test(phone) && (phone.match(/\d/g) ?? []).length >= 7;
 }
+
+/**
+ * Checks whether a value is a 24-hour time of day "HH:MM" (e.g. "09:30", "21:00").
+ * @param {*} value
+ * @returns {boolean}
+ */
+export function isTimeOfDay(value) {
+  return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}

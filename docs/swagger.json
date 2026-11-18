@@ -1740,7 +1740,7 @@
           "Provider"
         ],
         "summary": "Pay for a subscription",
-        "description": "Allows a provider to pay for a subscription.",
+        "description": "Allows a provider to pay for a subscription. Starts a new monthly subscription (active, next billing one month from today). Refused with 409 SUBSCRIPTION_ALREADY_ACTIVE while the provider's current subscription is still active.",
         "operationId": "paySubscription",
         "parameters": [
           {
@@ -1774,6 +1774,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"

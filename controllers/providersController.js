@@ -1,12 +1,11 @@
 import { events } from '../data/events.js';
-import { users } from '../data/users.js';
 import * as usersService from '../services/usersService.js';
 import * as eventsService from '../services/eventsService.js';
 import * as eventDeletionService from '../services/eventDeletionService.js';
+import * as subscriptionService from '../services/subscriptionService.js';
 import { successResponse } from '../utils/responses.js';
 import { AppError } from '../middleware/errorHandler.js';
-import { asyncHandler, getNextId } from '../utils/helpers.js';
-import { ApprovalStatus } from '../config/constants.js';
+import { asyncHandler } from '../utils/helpers.js';
 
 /**
  * Controller handling provider operations: landing page, events and subscriptions.
@@ -37,45 +36,9 @@ export const getProviderHome = asyncHandler(async (req, res) => {
  */
 export const createProviderEvent = asyncHandler(async (req, res) => {
   const providerId = parseInt(req.params.providerid, 10);
-  const {
-    eventTitle,
-    title, // fallback
-    description,
-    date,
-    time,
-    imgEvent,
-    location,
-    region,
-    price,
-    capacity,
-    category,
-  } = req.body;
 
-  // Find the provider to attach their display name
-  const providerUser = users.find((u) => u.id === providerId);
-  const providerName = providerUser ? providerUser.organization || providerUser.username : 'Unknown Provider';
-
-  const newEventId = getNextId(events, 'eventID');
-  const newEvent = {
-    eventID: newEventId,
-    eventTitle: eventTitle || title,
-    providerId,
-    provider: providerName,
-    description,
-    date,
-    time: time || '',
-    imgEvent: imgEvent || '',
-    location,
-    region: region || '',
-    price: price || 0,
-    capacity: capacity || 0,
-    ticketsSold: 0,
-    rating: 0,
-    category,
-    status: ApprovalStatus.PENDING,
-  };
-
-  events.push(newEvent);
+  // eventsService validates the EventInput fields and stores the event as PENDING for admin approval.
+  const newEvent = eventsService.createEvent(providerId, req.body, req.user);
 
   return res.status(201).json(successResponse(newEvent, 'Event created successfully and is pending approval.'));
 });
@@ -114,40 +77,21 @@ export const deleteEvent = asyncHandler(async (req, res) => {
 });
 
 /**
- * 5. POST /providers/{providerid}/subscription - Create / Save subscription (saveSubscription / createSubscription)
+ * 5. POST /providers/{providerid}/subscription - Pay for a new monthly subscription
  */
 export const createSubscription = asyncHandler(async (req, res) => {
   const providerId = parseInt(req.params.providerid, 10);
-  const { plan, isActive, token, startDate, endDate } = req.body;
+  const subscription = subscriptionService.createSubscription(providerId, req.body.paymentMethod);
 
-  const subscription = {
-    providerId,
-    plan: plan || 'PRO',
-    isActive: isActive ?? true,
-    token: token || null,
-    startDate: startDate || new Date().toISOString(),
-    endDate: endDate || null,
-    status: 'ACTIVE',
-    updatedAt: new Date().toISOString(),
-  };
-
-  return res.status(201).json(successResponse(subscription, 'Subscription created successfully.'));
+  return res.status(201).json(successResponse(subscription, 'Subscription paid and active.'));
 });
 
 /**
- * 6. PUT /providers/{providerid}/subscription - Update subscription (updateSubscription)
+ * 6. PUT /providers/{providerid}/subscription - Cancel or reactivate the current subscription
  */
 export const updateSubscription = asyncHandler(async (req, res) => {
   const providerId = parseInt(req.params.providerid, 10);
-  const { plan, status, isActive } = req.body;
+  const subscription = subscriptionService.updateSubscription(providerId, req.body.isActive);
 
-  const subscription = {
-    providerId,
-    plan,
-    status,
-    isActive,
-    updatedAt: new Date().toISOString(),
-  };
-
-  return res.json(successResponse(subscription, 'Subscription updated successfully.'));
+  return res.json(successResponse(subscription, subscription.isActive ? 'Subscription reactivated.' : 'Subscription cancelled.'));
 });

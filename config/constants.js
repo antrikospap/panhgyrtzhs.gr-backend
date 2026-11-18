@@ -28,6 +28,19 @@ export const EventSearchRules = Object.freeze({
   LOCATION_MAX_LENGTH: 100,
 });
 
+/** Limits for the EventInput fields when an event is created or edited. */
+export const EventRules = Object.freeze({
+  TITLE_MAX_LENGTH: 150,
+  LOCATION_MAX_LENGTH: 150,
+  REGION_MAX_LENGTH: 100,
+  DESCRIPTION_MAX_LENGTH: 2000,
+});
+
+/** Provider subscription plan (one plan, billed monthly). */
+export const SubscriptionRules = Object.freeze({
+  PRICE_PER_MONTH: 9.99,
+});
+
 export const PaymentMethod = Object.freeze({
   CARD: 'CARD',
   PAYPAL: 'PAYPAL',

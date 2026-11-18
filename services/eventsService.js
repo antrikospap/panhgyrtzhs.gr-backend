@@ -1,10 +1,17 @@
 import { events } from '../data/events.js';
 import { ratings } from '../data/ratings.js';
 import { users } from '../data/users.js';
-import { ApprovalStatus, UserRole } from '../config/constants.js';
+import { ApprovalStatus, EventCategory, EventRules, UserRole } from '../config/constants.js';
 import { AppError } from '../middleware/errorHandler.js';
-import { getNextId } from '../utils/helpers.js';
-import { isValidEnumValue } from '../utils/validators.js';
+import { getNextId, todayInGreece } from '../utils/helpers.js';
+import {
+  isHttpsUrl,
+  isNonNegativeNumber,
+  isTextUpTo,
+  isTimeOfDay,
+  isValidDateString,
+  isValidEnumValue,
+} from '../utils/validators.js';
 
 /**
  * Event fields any authorized caller (provider or admin) may write: the EventInput schema in docs/swagger.json.
@@ -30,6 +37,50 @@ export const ADMIN_ONLY_EVENT_FIELDS = Object.freeze(['status', 'providerId', 'p
 
 /** Event fields nobody may write: the identifier referenced by reservations, payments, ratings and interests. */
 export const IMMUTABLE_EVENT_FIELDS = Object.freeze(['eventID']);
+
+/** EventInput fields required when an event is created (docs/swagger.json); description is optional. */
+const REQUIRED_EVENT_FIELDS = EVENT_INPUT_FIELDS.filter((field) => field !== 'description');
+
+/** Value rules for every EventInput field: [check, message]. */
+const EVENT_INPUT_RULES = Object.freeze({
+  eventTitle: [isTextUpTo(EventRules.TITLE_MAX_LENGTH), `eventTitle must be a text of at most ${EventRules.TITLE_MAX_LENGTH} characters.`],
+  date: [isValidDateString, 'date must be a real calendar date (YYYY-MM-DD).'],
+  time: [isTimeOfDay, 'time must be a 24-hour time HH:MM (e.g. 21:30).'],
+  imgEvent: [isHttpsUrl, 'imgEvent must be an https:// link to the event image.'],
+  location: [isTextUpTo(EventRules.LOCATION_MAX_LENGTH), `location must be a text of at most ${EventRules.LOCATION_MAX_LENGTH} characters.`],
+  region: [isTextUpTo(EventRules.REGION_MAX_LENGTH), `region must be a text of at most ${EventRules.REGION_MAX_LENGTH} characters.`],
+  price: [isNonNegativeNumber, 'price must be a number of 0 or more.'],
+  capacity: [(value) => Number.isInteger(value) && value >= 1, 'capacity must be a whole number of 1 or more.'],
+  category: [(value) => isValidEnumValue(value, EventCategory), `category must be one of ${Object.values(EventCategory).join(', ')}.`],
+  description: [
+    (value) => typeof value === 'string' && value.length <= EventRules.DESCRIPTION_MAX_LENGTH,
+    `description must be a text of at most ${EventRules.DESCRIPTION_MAX_LENGTH} characters.`,
+  ],
+});
+
+/**
+ * Validates the EventInput values being written. Runs after pickWritableEventFields, so only allowed keys remain.
+ *   - create (requireAll): every field except description must be present;
+ *   - update: only the fields sent are checked, so null or "" can never blank out a field;
+ *   - non-admins cannot set a date in the past.
+ * @param {Object} fields - picked fields
+ * @param {{requireAll: boolean, isAdmin: boolean}} options
+ * @throws {AppError} 400 VALIDATION_ERROR
+ */
+function assertValidEventInput(fields, { requireAll, isAdmin }) {
+  const invalid = (message) => new AppError(message, 400, 'VALIDATION_ERROR');
+
+  if (requireAll) {
+    const missing = REQUIRED_EVENT_FIELDS.filter((field) => fields[field] === undefined);
+    if (missing.length > 0) throw invalid(`Missing required fields: ${missing.join(', ')}.`);
+  }
+  for (const [field, [check, message]] of Object.entries(EVENT_INPUT_RULES)) {
+    if (field in fields && !check(fields[field])) throw invalid(message);
+  }
+  if ('date' in fields && !isAdmin && fields.date < todayInGreece()) {
+    throw invalid('date cannot be in the past.');
+  }
+}
 
 /**
  * Validates values of admin-only fields so an admin cannot store an inconsistent event.
@@ -235,6 +286,7 @@ export function setEventStatus(eventId, status) {
  */
 export function createEvent(providerId, eventData, actor) {
   const fields = pickWritableEventFields(eventData, actor);
+  assertValidEventInput(fields, { requireAll: true, isAdmin: actor?.role === UserRole.ADMIN });
   const owner = findProvider(fields.providerId ?? providerId);
   if (!owner) {
     throw new AppError(`providerId ${fields.providerId ?? providerId} is not a provider account.`, 400, 'VALIDATION_ERROR');
@@ -283,6 +335,11 @@ export function updateEvent(eventId, eventData, actor) {
       409,
       'EVENT_NOT_EDITABLE',
     );
+  }
+  assertValidEventInput(fields, { requireAll: false, isAdmin });
+  const soldAfterUpdate = fields.ticketsSold ?? event.ticketsSold;
+  if ('capacity' in fields && fields.capacity < soldAfterUpdate) {
+    throw new AppError(`capacity cannot be lower than the ${soldAfterUpdate} tickets already sold.`, 400, 'VALIDATION_ERROR');
   }
 
   for (const [key, value] of Object.entries(fields)) event[key] = value;
