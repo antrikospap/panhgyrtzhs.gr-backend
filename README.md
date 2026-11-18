@@ -8,17 +8,20 @@ Node.js / Express backend for the panhgyrtzhs.gr project.
 
 ```
 panhgyrtzhs.gr-backend/
-├── config/        # Configuration (database.js, constants.js, ...)
+├── config/        # Configuration (constants.js, auth.js, origins.js, proxy.js)
 ├── controllers/   # Controller functions (handle requests/responses)
-├── middleware/    # auth.js, validation.js, errorHandler.js, logger.js
-├── models/        # Data models (Mongoose schemas if MongoDB is used)
+├── data/          # Hardcoded mock data (users, events, reservations, ...)
+├── docs/          # swagger.json (served at /api-docs)
+├── middleware/    # auth.js, validation.js, errorHandler.js, logger.js, security.js
 ├── routes/        # Express routers for each resource
+├── scripts/       # One-off dev scripts (hash-passwords.js)
 ├── services/      # Business logic layer
-├── utils/         # responses.js, validators.js, helpers.js
-├── app.js         # Express app setup (to be added)
-├── server.js      # Entry point - starts the server (to be added)
-├── package.json   # Dependencies (to be added)
-├── .env.example   # Example environment variables (to be added)
+├── tests/         # Integration tests (npm test)
+├── utils/         # responses.js, validators.js, helpers.js, ...
+├── app.js         # Express app setup
+├── server.js      # Entry point - starts the server
+├── package.json   # Dependencies and scripts
+├── .env.example   # Example environment variables
 └── .gitignore     # Git ignore rules
 ```
 
