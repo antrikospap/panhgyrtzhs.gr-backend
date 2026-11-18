@@ -3,7 +3,7 @@
   "info": {
     "title": "panhgyrtzhs.gr - API",
     "version": "1.0.0",
-    "description": "Unified API for panhgyrtzhs.gr covering guests, users, providers and administrators: browsing and registration, account management, reservations, payments, interest and ratings, provider event management and subscriptions, and administrative moderation.\n"
+    "description": "Unified API for panhgyrtzhs.gr covering guests, users, providers and administrators: browsing and registration, account management, reservations, payments, interest and ratings, provider event management and subscriptions, and administrative moderation.\n\n**Cross-origin rules.** Only the frontend origins in TRUSTED_ORIGINS (and the API itself) may call the API with credentials (CORS). Every POST, PUT, PATCH and DELETE from another origin is refused with 403 INVALID_ORIGIN, also when the Origin is \"null\". Requests without an Origin header (non-browser clients) are accepted unless a Referer or Sec-Fetch-Site header shows a cross-site page.\n"
   },
   "servers": [
     {
@@ -66,7 +66,7 @@
           "Events"
         ],
         "summary": "Search events with filters (location, date, category, price)",
-        "description": "Returns events matching the guest's filter preferences.",
+        "description": "Returns APPROVED events matching the guest's filters. Every parameter is validated and an invalid value returns **400 VALIDATION_ERROR** (it is never silently ignored): impossible calendar dates (e.g. 2026-02-31), a non-numeric/negative maxPrice, an unknown category, or a repeated parameter.\n",
         "operationId": "getEvents",
         "parameters": [
           {
@@ -74,8 +74,12 @@
             "in": "query",
             "required": true,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "example": "Θεσσαλονίκη"
+            },
+            "description": "Matched against the event location or region (case-insensitive, surrounding spaces ignored)."
           },
           {
             "name": "date",
@@ -83,16 +87,19 @@
             "required": true,
             "schema": {
               "type": "string",
-              "format": "date"
-            }
+              "format": "date",
+              "example": "2026-07-15"
+            },
+            "description": "A real calendar date in YYYY-MM-DD format (impossible dates such as 2026-02-31 are rejected)."
           },
           {
             "name": "category",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
+              "$ref": "#/components/schemas/EventCategory"
+            },
+            "description": "Optional. One of the EventCategory values (uppercase)."
           },
           {
             "name": "maxPrice",
@@ -100,8 +107,12 @@
             "required": false,
             "schema": {
               "type": "number",
-              "format": "double"
-            }
+              "format": "double",
+              "minimum": 0,
+              "multipleOf": 0.01,
+              "example": 25
+            },
+            "description": "Optional. Maximum ticket price: a non-negative amount with at most 2 decimals (e.g. 15 or 12.50)."
           }
         ],
         "responses": {
@@ -145,7 +156,14 @@
           "408": {
             "$ref": "#/components/responses/Timeout"
           }
-        }
+        },
+        "description": "Event details. **APPROVED** events are public. **PENDING / REJECTED** events are visible only to the provider who owns the event and to admins (send the session cookie); everyone else gets 404, exactly as for a non-existent event, so unpublished events are never revealed. Responses vary by session (`Vary: Cookie`); unpublished events are never cached. A non-numeric id returns 400.\n",
+        "security": [
+          {},
+          {
+            "sessionCookie": []
+          }
+        ]
       }
     },
     "/best-events": {
@@ -204,8 +222,8 @@
         "tags": [
           "Auth"
         ],
-        "summary": "Authenticate a user or potential provider",
-        "description": "Logs in an existing user (UserEntity) or potential provider (PotentialProviderEntity) using email and password.\n",
+        "summary": "Log in with email or username, and password",
+        "description": "Authenticates an account through Better Auth with **exactly one** of `email` or `username`, plus `password`. Only existing, email-verified, non-banned accounts with the correct password are accepted.\n\n**Accepted:** responds `303 See Other` with the `better-auth.session_token` cookie (HttpOnly, SameSite=Lax; in production always Secure and named `__Secure-better-auth.session_token`) and `Location` set to the landing page of the account's role, to be opened with GET:\n- USER: `/users/{username}`\n- PROVIDER: `/providers/{providerid}` (placeholder)\n- ADMIN: `/admin` (placeholder)\n\n**Rejected:** every failure (unknown account, wrong password, unverified email, banned account) returns the same `401 INVALID_CREDENTIALS` standard message and no session. Missing input, or both/neither identifier, returns 400. Rate limited: failed logins count per IP (LOGIN_RATE_LIMIT_MAX) and per account identifier from any IP (LOGIN_ACCOUNT_RATE_LIMIT_MAX); successful logins are not counted. A locked account answers 429 even to the right password until the window ends. Unknown accounts are counted the same way, so a 429 reveals nothing.\n",
         "operationId": "login",
         "requestBody": {
           "required": true,
@@ -213,19 +231,54 @@
             "application/json": {
               "schema": {
                 "type": "object",
+                "description": "Provide exactly one of email or username.",
                 "required": [
-                  "email",
                   "password"
                 ],
                 "properties": {
                   "email": {
                     "type": "string",
                     "format": "email",
-                    "example": "user@panhgyrtzhs.gr"
+                    "example": "giannis.k@gmail.com"
+                  },
+                  "username": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 30,
+                    "example": "giannis_k"
                   },
                   "password": {
                     "type": "string",
-                    "format": "password"
+                    "format": "password",
+                    "maxLength": 128
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "email"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "username"
+                    ]
+                  }
+                ]
+              },
+              "examples": {
+                "byEmail": {
+                  "summary": "Email login",
+                  "value": {
+                    "email": "giannis.k@gmail.com",
+                    "password": "********"
+                  }
+                },
+                "byUsername": {
+                  "summary": "Username login",
+                  "value": {
+                    "username": "giannis_k",
+                    "password": "********"
                   }
                 }
               }
@@ -233,28 +286,616 @@
           }
         },
         "responses": {
-          "201": {
-            "$ref": "#/components/responses/Success"
+          "303": {
+            "description": "Login accepted. Redirects to the role's landing page.",
+            "headers": {
+              "Location": {
+                "description": "The role's landing page to open with GET (/users/{username}, /providers/{providerid} or /admin)",
+                "schema": {
+                  "type": "string",
+                  "example": "/users/giannis_k"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Better Auth session cookie",
+                "schema": {
+                  "type": "string",
+                  "example": "better-auth.session_token=...; Path=/; HttpOnly; SameSite=Lax"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "username": {
+                              "type": "string",
+                              "example": "giannis_k"
+                            },
+                            "role": {
+                              "$ref": "#/components/schemas/UserRole"
+                            },
+                            "redirectTo": {
+                              "type": "string",
+                              "example": "/users/giannis_k"
+                            }
+                          }
+                        },
+                        "message": {
+                          "example": "Login successful."
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/InvalidCredentials"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
+          }
+        }
+      }
+    },
+    "/logout": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Log out",
+        "description": "Ends the current Better Auth session on the server and clears the session cookie (`Set-Cookie: better-auth.session_token=; Max-Age=0`). Idempotent: returns 200 even without a session. POST only, so a link or image cannot log users out. Not limited by the auth limits (logging out must always be possible); only the global API limit applies.\n",
+        "operationId": "logout",
+        "responses": {
+          "200": {
+            "description": "Logged out.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Clears the session cookie",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiSuccessResponse"
+                },
+                "example": {
+                  "success": true,
+                  "data": null,
+                  "error": null,
+                  "message": "Logged out."
+                }
+              }
+            }
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
+          }
+        }
+      }
+    },
+    "/password-reset": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Request a password reset email",
+        "description": "Emails a single-use password reset link (`GET /password-reset?token=...`, valid 1 hour) if an account with this email exists. The response is always the same 200, whether or not the email is registered. This is also how the owner of an inbox reclaims an account someone else registered with their email. Rate limited per IP (EMAIL_RATE_LIMIT_MAX) and per target email (EMAIL_RECIPIENT_RATE_LIMIT_MAX, one counter shared with POST /usersignup/resend-verification).\n",
+        "operationId": "requestPasswordReset",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Request accepted (identical for registered and unknown emails).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "email": {
+                              "type": "string",
+                              "format": "email"
+                            }
+                          }
+                        },
+                        "message": {
+                          "example": "If an account with this email exists, a password reset link has been sent."
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Check a password reset link",
+        "description": "Target of the link in the reset email. Checks that the token exists and has not expired, so a client can show the \"choose a new password\" form; it does not consume the token. Submit the new password to `POST /password-reset/confirm`. Rate limited per IP (TOKEN_RATE_LIMIT_MAX, shared with the other link endpoints).\n",
+        "operationId": "checkPasswordResetToken",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "description": "Reset token from the email link",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link is valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "tokenValid": {
+                              "type": "boolean",
+                              "example": true
+                            }
+                          }
+                        },
+                        "message": {
+                          "example": "The reset link is valid. Choose a new password."
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AuthBadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/password-reset/confirm": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Set a new password with a reset token",
+        "description": "Sets the new password (Argon2id) and consumes the token (single use). Afterwards **all existing sessions of the account are logged out** and the email is marked **verified** (the reset proved control of the inbox). An unknown, used or expired token returns 400 INVALID_TOKEN. Rate limited per IP (TOKEN_RATE_LIMIT_MAX, shared with the other link endpoints).\n",
+        "operationId": "resetPassword",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token",
+                  "newPassword"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  },
+                  "newPassword": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 8,
+                    "maxLength": 128
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password updated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "passwordReset": {
+                              "type": "boolean",
+                              "example": true
+                            }
+                          }
+                        },
+                        "message": {
+                          "example": "Password updated. All sessions were logged out. You can now log in."
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AuthBadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
+          }
+        }
+      }
+    },
+    "/users/{username}": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "The logged-in user's page",
+        "description": "Landing page of a USER after login. **Closed to the public for every HTTP method:** without a valid Better Auth session every request to this URL (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS) returns 401. Only the account owner (or an admin) can access it; other users get 403, banned accounts 403 ACCOUNT_BANNED. Supported methods: GET/HEAD (page, owner or admin), PUT/DELETE (account update and deletion, owner only); others return 405. Responses are never cached.\n",
+        "operationId": "getUserPage",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Username"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The user's profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/UserProfile"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
           }
         }
+      },
+      "put": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Edit the user's account information",
+        "description": "Updates the logged-in user's own account: any subset of username, email and password. Handled by the AccountSettingsController.\n\n**Owner only** (admins get 403 too): the change always applies to the account of the session. All inputs and `current_password` are checked before anything is applied; then the changes are applied in the order username, email request, password.\n\n- **new_username**: applied immediately. The account page moves to `/users/{new_username}` (returned in `Location` and `data.accountUrl`); the same session keeps working. Login uses the new username; the old one is freed. A taken username returns 400 USERNAME_IS_ALREADY_TAKEN and changes nothing.\n- **new_password** (needs `current_password`): applied immediately. **Every other session is logged out**; this device gets a new session cookie (`Set-Cookie`). A notice is emailed to the account.\n- **new_email** (needs `current_password`): a two-step change. 1) An approval link is emailed to the **current** address. 2) Opening it emails a confirmation link to the **new** address. 3) Opening that one replaces the email (`GET /email-change`). The account stays verified. The response is the same whether or not the new address is registered (a registered one simply gets no email). If someone registers the new address before step 3, step 3 fails with 409 EMAIL_UNAVAILABLE.\n\nRate limited: wrong current passwords per account (ACCOUNT_PASSWORD_RATE_LIMIT_MAX, shared with DELETE), accepted email changes per account (EMAIL_CHANGE_RATE_LIMIT_MAX).\n",
+        "operationId": "updateUserAccount",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Username"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountUpdateInput"
+              },
+              "examples": {
+                "username": {
+                  "value": {
+                    "new_username": "giannis_k2"
+                  }
+                },
+                "password": {
+                  "value": {
+                    "new_password": "Brand-New-Passw0rd!",
+                    "current_password": "<your-current-password>"
+                  }
+                },
+                "email": {
+                  "value": {
+                    "new_email": "giannis.new@gmail.com",
+                    "current_password": "<your-current-password>"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changes applied (or email change started)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AccountUpdateResult"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input, `current_password` missing, unknown field, EMAIL_UNCHANGED, PASSWORD_UNCHANGED or USERNAME_IS_ALREADY_TAKEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "data": null,
+                  "error": "VALIDATION_ERROR",
+                  "message": "\"current_password\" is required to change the email or the password."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "INVALID_PASSWORD (wrong current password), FORBIDDEN (another account, admins included) or ACCOUNT_BANNED; INVALID_ORIGIN (request from an untrusted origin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "data": null,
+                  "error": "INVALID_PASSWORD",
+                  "message": "The current password is incorrect."
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Delete the user's account",
+        "description": "Permanently deletes the logged-in user's own account after checking the password. Handled by the AccountSettingsController.\n\n**Owner only** (admins get 403 too). Deletes the account, its credentials and **all its sessions** (logged out on every device; the response clears the session cookie), the profile and the user's event interests. Reservations, payments and ratings stay as records of past activity. The username and email can be registered again. A notice is emailed to the former address.\n\nRefused with 409: ACCOUNT_HAS_EVENTS while the account still owns events (delete them first; a published event needs an approved deletion request), LAST_ADMIN for the last admin account.\n\nRate limited: wrong passwords per account (ACCOUNT_PASSWORD_RATE_LIMIT_MAX, shared with PUT).\n",
+        "operationId": "deleteUserAccount",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Username"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountDeleteInput"
+              },
+              "example": {
+                "current_password": "<your-current-password>"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Account deleted; Set-Cookie clears the session cookie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiSuccessResponse"
+                },
+                "example": {
+                  "success": true,
+                  "data": null,
+                  "error": null,
+                  "message": "Account deleted. You were logged out on every device."
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "INVALID_PASSWORD (wrong password), FORBIDDEN (another account, admins included) or ACCOUNT_BANNED; INVALID_ORIGIN (request from an untrusted origin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "data": null,
+                  "error": "INVALID_PASSWORD",
+                  "message": "The current password is incorrect."
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "409": {
+            "description": "ACCOUNT_HAS_EVENTS or LAST_ADMIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "data": null,
+                  "error": "ACCOUNT_HAS_EVENTS",
+                  "message": "Delete your events before deleting your account (a published event needs an approved deletion request)."
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
       }
     },
-    "/events/usersignup": {
+    "/usersignup": {
       "post": {
         "tags": [
           "Auth"
         ],
         "summary": "Guest signup",
-        "description": "Registers a new guest as a user.",
+        "description": "Registers a new guest as a user (role USER) with username, email and password, and emails a verification link (GET /usersignup?token=...). The account cannot log in until the email is verified.\n\nTo prevent user enumeration, an email that is already registered receives the same 201 response; the real owner is notified by email instead. Usernames are case-insensitive and stored lowercase. Rate limited per IP (SIGNUP_RATE_LIMIT_MAX).\n\nIf the email belongs to an account that was never verified, that pending account is **replaced** by this sign-up (new username/password, new verification link; links sent for the old pending account stop working). Verified accounts are never replaced. Accounts that stay unverified for 24 hours are deleted automatically, freeing their email and username.\n",
         "operationId": "signup",
         "requestBody": {
           "required": true,
@@ -263,17 +904,29 @@
               "schema": {
                 "type": "object",
                 "required": [
+                  "username",
                   "email",
                   "password"
                 ],
                 "properties": {
+                  "username": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 30,
+                    "pattern": "^[a-zA-Z0-9_.]+$",
+                    "example": "giorgos_p"
+                  },
                   "email": {
                     "type": "string",
-                    "format": "email"
+                    "format": "email",
+                    "maxLength": 254,
+                    "example": "giorgos@example.gr"
                   },
                   "password": {
                     "type": "string",
-                    "format": "password"
+                    "format": "password",
+                    "minLength": 8,
+                    "maxLength": 128
                   }
                 }
               }
@@ -282,13 +935,100 @@
         },
         "responses": {
           "201": {
-            "$ref": "#/components/responses/Success"
+            "$ref": "#/components/responses/SignupAccepted"
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AuthBadRequest"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Verify the email address of a new signup",
+        "description": "Target of the link in the verification email. Marks the account's email as verified so the user can log in. The token is a signed token valid for 1 hour. Verifying an already verified email succeeds again. Does not log the user in. Rate limited per IP (TOKEN_RATE_LIMIT_MAX, shared with the other link endpoints).\n",
+        "operationId": "verifySignupEmail",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "description": "Verification token from the email link",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EmailVerified"
+          },
+          "400": {
+            "$ref": "#/components/responses/AuthBadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/usersignup/resend-verification": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Resend the email verification link",
+        "description": "Sends a new verification link (GET /usersignup?token=...) to an account whose email is not verified yet, e.g. when the original 1-hour link expired.\n\nTo prevent user enumeration the response is always the same 200, whether the email is unknown, already verified or pending verification, and every response takes at least ~500 ms so timing reveals nothing either. Previously sent links stay valid until they expire. Rate limited per IP (EMAIL_RATE_LIMIT_MAX) and per target email (EMAIL_RECIPIENT_RATE_LIMIT_MAX, one counter shared with POST /password-reset).\n",
+        "operationId": "resendVerificationEmail",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254,
+                    "example": "giorgos@example.gr"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/VerificationResent"
+          },
+          "400": {
+            "$ref": "#/components/responses/AuthBadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
           }
         }
       }
@@ -299,7 +1039,7 @@
           "Auth"
         ],
         "summary": "Guest signup as a potential provider",
-        "description": "Registers a new guest as a potential provider, pending admin approval.",
+        "description": "Registers a new guest as a potential provider, pending admin approval.\n\n- Creates a normal account (role **USER**) and a **PENDING** registration request with the submitted documents. The applicant can use the site as a normal user meanwhile.\n- The **username is generated** from the organization (Greek transliterated to Latin, e.g. \"Πολιτιστικός Σύλλογος Χανίων\" becomes `politistikos_syllogos`, with `_2`, `_3`... when taken). It is sent in the approval email; the applicant can always log in with the email address too.\n- A verification link is emailed, exactly like `POST /usersignup`. An admin can approve only after the email is verified.\n- To prevent account enumeration an email that is **already registered gets the same 201 response**; no account or request is created and the owner is notified by email.\n- An unverified pending account with the same email is replaced; applicants who never verify are deleted after 24 hours together with their request.\n\nUnknown fields return 400. Rate limited per IP together with `POST /usersignup` (SIGNUP_RATE_LIMIT_MAX).\n",
         "operationId": "providerSignup",
         "requestBody": {
           "required": true,
@@ -318,127 +1058,128 @@
                 ],
                 "properties": {
                   "area": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 100
                   },
                   "fullName": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 100
                   },
                   "email": {
                     "type": "string",
                     "format": "email"
                   },
                   "phone": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "7-20 characters: digits, spaces, +, -, ( ), at least 7 digits"
                   },
                   "password": {
                     "type": "string",
                     "format": "password",
-                    "minLength": 8
+                    "minLength": 8,
+                    "maxLength": 128
                   },
                   "organization": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 200
                   },
                   "verificationFiles": {
                     "type": "array",
-                    "description": "References (e.g. URLs) to the uploaded verification documents.",
+                    "description": "1-5 https:// links to the uploaded verification documents.",
                     "items": {
-                      "type": "string"
-                    }
+                      "type": "string",
+                      "format": "uri",
+                      "pattern": "^https://",
+                      "maxLength": 2048
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
                   }
-                }
+                },
+                "additionalProperties": false
+              },
+              "example": {
+                "fullName": "Ελένη Μαρκάκη",
+                "organization": "Πολιτιστικός Σύλλογος Χανίων",
+                "email": "info@syllogoshanion.gr",
+                "phone": "+30 2821 055443",
+                "area": "Χανιά",
+                "password": "<choose-a-password>",
+                "verificationFiles": [
+                  "https://docs.example.gr/chania/charter.pdf"
+                ]
               }
             }
           }
         },
         "responses": {
           "201": {
-            "$ref": "#/components/responses/SubmissionAccepted"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "408": {
-            "$ref": "#/components/responses/Timeout"
-          }
-        }
-      }
-    },
-    "/users/{userid}": {
-      "put": {
-        "tags": [
-          "Account"
-        ],
-        "summary": "Edit the user's account information",
-        "description": "Updates a user's private information (email, password and/or username). Any subset of the fields may be provided. Handled by the AccountSettingsController.\n",
-        "operationId": "updateUserAccount",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/UserId"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "minProperties": 1,
-                "properties": {
-                  "new_email": {
-                    "type": "string",
-                    "format": "email"
-                  },
-                  "new_password": {
-                    "type": "string",
-                    "format": "password"
-                  },
-                  "new_username": {
-                    "type": "string"
+            "description": "Submitted. Pending email verification and admin approval.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "email": {
+                              "type": "string",
+                              "format": "email"
+                            },
+                            "status": {
+                              "$ref": "#/components/schemas/ApprovalStatus"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "error": null,
+                  "message": "Your submission has been received successfully. Verify your email address with the link we sent; an administrator will then review your registration.",
+                  "data": {
+                    "email": "info@syllogoshanion.gr",
+                    "status": "PENDING"
                   }
                 }
               }
             }
-          }
-        },
-        "responses": {
-          "200": {
-            "$ref": "#/components/responses/Success"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
           "408": {
             "$ref": "#/components/responses/Timeout"
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Account"
-        ],
-        "summary": "Delete the user's account",
-        "description": "Permanently deletes a user's account. Handled by the AccountSettingsController.\n",
-        "operationId": "deleteUserAccount",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/UserId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "$ref": "#/components/responses/Success"
           },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
           },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
+          "409": {
+            "description": "No free username could be generated for the organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "data": null,
+                  "error": "USERNAME_UNAVAILABLE",
+                  "message": "No username could be created for this organization. Use a more specific organization name."
+                }
+              }
+            }
           },
-          "408": {
-            "$ref": "#/components/responses/Timeout"
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         }
       }
@@ -534,6 +1275,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
           }
         }
       }
@@ -585,6 +1329,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
           }
         }
       }
@@ -641,6 +1388,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
           }
         }
       }
@@ -696,6 +1446,9 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
           }
         }
       }
@@ -749,6 +1502,80 @@
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
+          }
+        }
+      }
+    },
+    "/providers/{providerid}": {
+      "get": {
+        "tags": [
+          "Provider"
+        ],
+        "summary": "Provider landing page (placeholder)",
+        "description": "Landing page of a PROVIDER after login. **Placeholder:** returns the provider profile until the provider dashboard is built. Closed to the public for every HTTP method (401 without a session); only that provider (or an admin) can open it (403 otherwise). Only GET/HEAD are supported (405).\n",
+        "operationId": "getProviderHome",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProviderId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provider landing page (placeholder)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "placeholder": {
+                              "type": "boolean",
+                              "example": true
+                            },
+                            "profile": {
+                              "$ref": "#/components/schemas/UserProfile"
+                            }
+                          }
+                        },
+                        "message": {
+                          "example": "Provider home page (placeholder)."
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
           }
         }
       }
@@ -759,7 +1586,7 @@
           "Provider"
         ],
         "summary": "Create a new event",
-        "description": "Creates a new event for the specified provider, pending admin approval.",
+        "description": "Creates a new event for the specified provider, pending admin approval.\n\nOnly EventInput fields are accepted. eventID, providerId, provider, ticketsSold, rating and status are set by the system (status = PENDING). Admin-only fields (status, providerId, provider, ticketsSold, rating) sent by a non-admin are rejected with 403 FORBIDDEN_FIELD; eventID is rejected for everyone with 400 IMMUTABLE_FIELD; any other unknown field with 400 UNKNOWN_FIELD.\n",
         "operationId": "createEvent",
         "parameters": [
           {
@@ -783,6 +1610,9 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "408": {
             "$ref": "#/components/responses/Timeout"
           }
@@ -795,7 +1625,7 @@
           "Provider"
         ],
         "summary": "Update an existing event",
-        "description": "Edits an existing event. The updated event re-enters admin approval.",
+        "description": "Edits an existing event.\n\nProviders can edit an event ONLY while it is PENDING (not yet reviewed by an admin). The edited event stays PENDING and goes back to the admins for verification. Once an event is APPROVED or REJECTED it is locked for providers: any edit returns 409 EVENT_NOT_EDITABLE and nothing changes. Admins can edit events in any status.\n\nOnly EventInput fields are accepted from providers. Admin-only fields (status, providerId, provider, ticketsSold, rating) sent by a non-admin are rejected with 403 FORBIDDEN_FIELD; eventID can never be changed (400 IMMUTABLE_FIELD); unknown fields return 400 UNKNOWN_FIELD.\n",
         "operationId": "updateEvent",
         "parameters": [
           {
@@ -822,11 +1652,17 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/EventNotEditable"
           }
         }
       },
@@ -846,18 +1682,56 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Success"
+            "description": "Event deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "nullable": true,
+                          "example": null
+                        },
+                        "message": {
+                          "example": "Event deleted."
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/DeletionConflict"
           }
-        }
+        },
+        "description": "Deletes an event of the provider.\n\n- PENDING or REJECTED events (never published) are deleted directly by their provider.\n- APPROVED (published) events cannot be deleted by the provider: the request returns 409 DELETION_REQUEST_REQUIRED and the provider must submit a deletion request (POST .../deletion-requests) for an admin to review.\n- Admins can delete any event directly; pending deletion requests for it are closed as APPROVED.\n\nRequires the session of the provider in {providerid} (or an admin). Another provider's event returns 404.\n",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
       }
     },
     "/providers/{providerid}/subscription": {
@@ -903,6 +1777,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
           }
         }
       },
@@ -949,6 +1826,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
           }
         }
       }
@@ -958,14 +1838,61 @@
         "tags": [
           "Admin"
         ],
-        "summary": "List all users, providers and admins",
-        "operationId": "getAllUsers",
+        "summary": "List every account (admin)",
+        "description": "Every account from the authentication store (the source of truth), sorted by id. Never includes credentials. **Admin only** for every method (401 without a session, 403 for other roles; other methods 405). Optional filters are combined with AND; an invalid or unknown filter returns 400 instead of being ignored. Never cached.\n",
+        "operationId": "listUsers",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/UserRole"
+            }
+          },
+          {
+            "name": "isBanned",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive part of the username or email (at most 100 characters)",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        ],
         "responses": {
           "200": {
             "$ref": "#/components/responses/UserListOk"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -978,8 +1905,8 @@
         "tags": [
           "Admin"
         ],
-        "summary": "Ban or unban a user or provider",
-        "operationId": "setUserBanStatus",
+        "summary": "Ban or unban an account (admin)",
+        "operationId": "updateUserStatus",
         "parameters": [
           {
             "$ref": "#/components/parameters/UserId"
@@ -999,25 +1926,85 @@
                     "type": "boolean",
                     "example": true
                   }
-                }
+                },
+                "additionalProperties": false
               }
             }
           }
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Success"
+            "description": "Status set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/BanStatusResult"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "error": null,
+                  "message": "Account banned. All its sessions were logged out.",
+                  "data": {
+                    "id": 4,
+                    "username": "kostas_d",
+                    "isBanned": true,
+                    "sessionsRevoked": true,
+                    "changed": true
+                  }
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Not an admin, FORBIDDEN (banning yourself), CANNOT_BAN_ADMIN, or INVALID_ORIGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "data": null,
+                  "error": "CANNOT_BAN_ADMIN",
+                  "message": "Admin accounts cannot be banned."
+                }
+              }
+            }
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
           }
-        }
+        },
+        "description": "**Admin only.** `isBanned: true` bans the account: **every session is logged out immediately** and it cannot log in until unbanned. `isBanned: false` lifts the ban (the user logs in again). The user is **emailed** when the status changes; setting the current status again changes nothing (`changed: false`, no email).\n\n**Admin accounts can never be banned**: banning yourself returns 403 FORBIDDEN, any other admin 403 CANNOT_BAN_ADMIN. Only `isBanned` is accepted in the body (unknown fields: 400).\n",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
       }
     },
     "/providers/registration-requests": {
@@ -1025,8 +2012,8 @@
         "tags": [
           "Admin"
         ],
-        "summary": "List potential provider registration requests",
-        "operationId": "getRegistrationRequests",
+        "summary": "List provider registration requests (admin)",
+        "operationId": "listRegistrationRequests",
         "responses": {
           "200": {
             "$ref": "#/components/responses/RegistrationRequestListOk"
@@ -1034,10 +2021,35 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
           "408": {
             "$ref": "#/components/responses/Timeout"
           }
-        }
+        },
+        "description": "Every registration request, oldest first, with the live state of the applicant's account (`username`, `emailVerified`). **Admin only** for every method. Optional `status` filter; an invalid or unknown filter returns 400.\n",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ApprovalStatus"
+            }
+          }
+        ]
       }
     },
     "/providers/registration-requests/{requestid}/documents": {
@@ -1045,8 +2057,8 @@
         "tags": [
           "Admin"
         ],
-        "summary": "Get a registration request's documents",
-        "operationId": "getRegistrationRequestDocuments",
+        "summary": "The documents of a registration request (admin)",
+        "operationId": "listRegistrationRequestDocuments",
         "parameters": [
           {
             "$ref": "#/components/parameters/RequestId"
@@ -1062,10 +2074,25 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
           "408": {
             "$ref": "#/components/responses/Timeout"
           }
-        }
+        },
+        "description": "The verification documents submitted with the request (name taken from the link's file name). **Admin only.**\n",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
       }
     },
     "/providers/registration-requests/{requestid}/status": {
@@ -1073,8 +2100,8 @@
         "tags": [
           "Admin"
         ],
-        "summary": "Approve or reject a potential provider request",
-        "operationId": "setRegistrationRequestStatus",
+        "summary": "Approve or reject a registration request (admin)",
+        "operationId": "reviewRegistrationRequest",
         "parameters": [
           {
             "$ref": "#/components/parameters/RequestId"
@@ -1092,18 +2119,229 @@
                 "properties": {
                   "status": {
                     "$ref": "#/components/schemas/ApprovalStatus"
+                  },
+                  "adminNote": {
+                    "type": "string",
+                    "maxLength": 1000,
+                    "description": "Required when rejecting"
                   }
-                }
+                },
+                "additionalProperties": false
               }
             }
           }
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Success"
+            "description": "Request reviewed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/RegistrationRequest"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "409": {
+            "description": "REQUEST_ALREADY_REVIEWED, ACCOUNT_MISSING, EMAIL_NOT_VERIFIED or ACCOUNT_BANNED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "data": null,
+                  "error": "EMAIL_NOT_VERIFIED",
+                  "message": "The applicant has not verified their email address yet."
+                }
+              }
+            }
+          }
+        },
+        "description": "**Admin only.** Reviews a PENDING request once (a second review: 409 REQUEST_ALREADY_REVIEWED).\n\n- **APPROVED**: the applicant's account becomes a **PROVIDER** immediately (the current session too); the organization, phone and area are added to its profile, and the next login lands on `/providers/{providerid}`. Requires an account (409 ACCOUNT_MISSING for legacy requests), a verified email (409 EMAIL_NOT_VERIFIED) and no ban (409 ACCOUNT_BANNED). The applicant is emailed, including their generated username.\n- **REJECTED**: requires an `adminNote`, which is emailed to the applicant. The account stays a normal user account.\n\nOnly `status` and `adminNote` are accepted (unknown fields: 400).\n",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/events/pending": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "List pending event posts",
+        "description": "Requires an authenticated ADMIN session.",
+        "operationId": "getPendingEvents",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EventListOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/events/deletion-requests": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "List event deletion requests",
+        "description": "Deletion requests with the provider data and the event data/activity, oldest first. Requires an ADMIN session.",
+        "operationId": "listEventDeletionRequests",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ApprovalStatus"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deletion requests retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/EventDeletionRequestReview"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/events/deletion-requests/{requestid}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Get an event deletion request",
+        "description": "One deletion request with the provider data and the event data/activity. Requires an ADMIN session.",
+        "operationId": "getEventDeletionRequest",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeletionRequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deletion request retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EventDeletionRequestReview"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1114,22 +2352,94 @@
         }
       }
     },
-    "/events/pending": {
-      "get": {
+    "/events/deletion-requests/{requestid}/status": {
+      "put": {
         "tags": [
           "Admin"
         ],
-        "summary": "List pending event posts",
-        "operationId": "getPendingEvents",
+        "summary": "Approve or reject an event deletion request",
+        "description": "APPROVED deletes the event (a snapshot is kept in the request); REJECTED keeps the event and requires an adminNote, which the provider can read. A request can be reviewed only once (409 REQUEST_ALREADY_REVIEWED). Requires an ADMIN session.\n",
+        "operationId": "reviewEventDeletionRequest",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeletionRequestId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "APPROVED",
+                      "REJECTED"
+                    ]
+                  },
+                  "adminNote": {
+                    "type": "string",
+                    "maxLength": 1000,
+                    "description": "Required when status is REJECTED."
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/EventListOk"
+            "description": "Request reviewed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EventDeletionRequestReview"
+                        },
+                        "message": {
+                          "example": "Request approved. The event has been deleted."
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
           "408": {
             "$ref": "#/components/responses/Timeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/DeletionConflict"
           }
         }
       }
@@ -1140,7 +2450,13 @@
           "Admin"
         ],
         "summary": "Approve or reject a provider's event post",
+        "description": "Requires an authenticated ADMIN session. A non-numeric event id returns 400.",
         "operationId": "setEventStatus",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/EventId"
@@ -1171,6 +2487,12 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -1179,9 +2501,596 @@
           }
         }
       }
+    },
+    "/providers/{providerid}/events/{eventid}/deletion-requests": {
+      "post": {
+        "tags": [
+          "Provider"
+        ],
+        "summary": "Request the deletion of a published event",
+        "description": "Asks the admins to delete one of the provider's APPROVED (published) events. The event stays published until an admin approves the request (the event is then deleted) or rejects it. Only one pending request per event. Not needed for PENDING/REJECTED events (409 DELETION_REQUEST_NOT_NEEDED: delete them directly).\n",
+        "operationId": "requestEventDeletion",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProviderId"
+          },
+          {
+            "$ref": "#/components/parameters/EventId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "example": "The event is cancelled because the venue is unavailable."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Deletion request submitted (PENDING).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EventDeletionRequest"
+                        },
+                        "message": {
+                          "example": "Deletion request submitted. An administrator will review it."
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/DeletionConflict"
+          }
+        }
+      }
+    },
+    "/providers/{providerid}/deletion-requests": {
+      "get": {
+        "tags": [
+          "Provider"
+        ],
+        "summary": "List the provider's deletion requests",
+        "description": "The provider's own deletion requests with their status and the admin's note.",
+        "operationId": "listProviderDeletionRequests",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProviderId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deletion requests retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ProviderDeletionRequest"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/admin": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin landing page (placeholder)",
+        "description": "Landing page of an ADMIN after login. **Placeholder:** returns the admin profile until the admin dashboard is built. Closed to the public for every HTTP method (401 without a session); only ADMIN sessions can open it (403 otherwise). Only GET/HEAD are supported (405).\n",
+        "operationId": "getAdminHome",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Admin landing page (placeholder)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "placeholder": {
+                              "type": "boolean",
+                              "example": true
+                            },
+                            "profile": {
+                              "$ref": "#/components/schemas/UserProfile"
+                            }
+                          }
+                        },
+                        "message": {
+                          "example": "Admin home page (placeholder)."
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/users/{username}/sessions": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "List the logged-in devices",
+        "description": "The owner's active (not expired) sessions, most recently active first; `current` marks this device. Session tokens are never returned. **Owner only** for every method (admins get 403). Supported methods: GET/HEAD, DELETE; others return 405. Never cached.\n",
+        "operationId": "listUserSessions",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Username"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The active sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/SessionView"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "error": null,
+                  "message": null,
+                  "data": [
+                    {
+                      "id": "4f1c2d3e-0000-4000-8000-000000000001",
+                      "current": true,
+                      "createdAt": "2026-11-18T09:00:00.000Z",
+                      "lastActiveAt": "2026-11-18T09:00:00.000Z",
+                      "expiresAt": "2026-11-25T09:00:00.000Z",
+                      "ipAddress": "203.0.113.7",
+                      "userAgent": "Mozilla/5.0 (Windows NT 10.0)"
+                    },
+                    {
+                      "id": "4f1c2d3e-0000-4000-8000-000000000002",
+                      "current": false,
+                      "createdAt": "2026-11-15T18:30:00.000Z",
+                      "lastActiveAt": "2026-11-17T08:10:00.000Z",
+                      "expiresAt": "2026-11-24T08:10:00.000Z",
+                      "ipAddress": "198.51.100.23",
+                      "userAgent": "Mozilla/5.0 (iPhone)"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/OwnerOnly"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Log out every other device",
+        "description": "Ends every session of the owner except the one making the request (this device stays logged in). **Owner only.**\n",
+        "operationId": "revokeOtherUserSessions",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Username"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Other devices logged out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "revoked": {
+                              "type": "integer",
+                              "description": "How many sessions were ended"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "error": null,
+                  "message": "All other devices were logged out.",
+                  "data": {
+                    "revoked": 2
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/OwnerOnly"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/users/{username}/sessions/{sessionid}": {
+      "delete": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Log out one other device",
+        "description": "Ends one session of the owner. The current session cannot be ended here (400 CURRENT_SESSION): use POST /logout. An unknown, expired or another user's session id returns 404. **Owner only.** Other methods return 405.\n",
+        "operationId": "revokeUserSession",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Username"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "That device was logged out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "revoked": {
+                              "type": "integer",
+                              "enum": [
+                                1
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "error": null,
+                  "message": "That device was logged out.",
+                  "data": {
+                    "revoked": 1
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "CURRENT_SESSION, or an invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "data": null,
+                  "error": "CURRENT_SESSION",
+                  "message": "This is the current session. Use POST /logout to log out of this device."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such active session for this account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "data": null,
+                  "error": "SESSION_NOT_FOUND",
+                  "message": "Session not found."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/OwnerOnly"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/email-change": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Open an email-change link",
+        "description": "Target of both email-change links started by `PUT /users/{username}` with `new_email`:\n1. the **approval** link sent to the current address: emails the confirmation link to the new address (`step: approved`);\n2. the **confirmation** link sent to the new address: replaces the account email (`step: changed`). The account stays verified; log in with the new address from now on.\n\nWorks without a session (the link may be opened on any device), but a browser logged in to a **different** account is refused (403 WRONG_ACCOUNT). Links expire after 1 hour, and a used confirmation link stops working. Sign-up verification links are refused here, and email-change links are refused by GET /usersignup. Rate limited per IP (TOKEN_RATE_LIMIT_MAX, shared with the other link endpoints). Never cached.\n",
+        "operationId": "confirmEmailChange",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Token from the email-change link"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Step completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EmailChangeResult"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "error": null,
+                  "message": "Change approved. Open the link we sent to giannis.new@gmail.com to finish it.",
+                  "data": {
+                    "step": "approved",
+                    "newEmail": "giannis.new@gmail.com",
+                    "emailChanged": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_TOKEN or TOKEN_EXPIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "data": null,
+                  "error": "INVALID_TOKEN",
+                  "message": "The email change link is invalid or has expired."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The browser is logged in to another account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "data": null,
+                  "error": "WRONG_ACCOUNT",
+                  "message": "This link belongs to another account than the one logged in here. Log out and open the link again."
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The new address was registered by someone else before the confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "data": null,
+                  "error": "EMAIL_UNAVAILABLE",
+                  "message": "This email address is no longer available. Your email was not changed."
+                }
+              }
+            }
+          },
+          "408": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
     }
   },
   "components": {
+    "securitySchemes": {
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "better-auth.session_token",
+        "description": "Better Auth session cookie set on successful login (HttpOnly, SameSite=Lax). In production it is always Secure (sent over HTTPS only) and named __Secure-better-auth.session_token; the server refuses to start in production unless BETTER_AUTH_URL is https://. In local development over http://localhost the name is better-auth.session_token without Secure. Required by protected endpoints; the user's role must also be allowed. Every response of a protected endpoint (including 401/403/405) is sent with Cache-Control: no-store. A banned account's sessions are revoked immediately and it cannot log in until unbanned. Sessions last 7 days and slide: once a session is older than 1 day, any authenticated request extends it to 7 days again and the response re-issues the cookie (Set-Cookie with a new Max-Age, Cache-Control: no-store). A request with an expired or revoked session cookie gets a Set-Cookie that removes it. When CROSS_SITE_COOKIES=true (frontend and API on different sites, e.g. two onrender.com hosts) the cookie is SameSite=None; Secure; Partitioned. Browsers send it only from the frontend origin; call the API with credentials: \"include\". CORS allows credentials only for TRUSTED_ORIGINS and the API itself."
+      }
+    },
     "parameters": {
       "UserId": {
         "name": "userid",
@@ -1222,9 +3131,94 @@
           "type": "integer",
           "format": "int64"
         }
+      },
+      "DeletionRequestId": {
+        "name": "requestid",
+        "in": "path",
+        "required": true,
+        "description": "Identifier of the event deletion request",
+        "schema": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "Username": {
+        "name": "username",
+        "in": "path",
+        "required": true,
+        "description": "Username of the account (case-insensitive)",
+        "schema": {
+          "type": "string",
+          "example": "giannis_k"
+        }
+      },
+      "SessionId": {
+        "name": "sessionid",
+        "in": "path",
+        "required": true,
+        "description": "Session id from GET /users/{username}/sessions",
+        "schema": {
+          "type": "string",
+          "maxLength": 100
+        }
       }
     },
     "schemas": {
+      "ApiSuccessResponse": {
+        "type": "object",
+        "description": "Standard success envelope (utils/responses.js successResponse).",
+        "required": [
+          "success",
+          "data",
+          "error",
+          "message"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "data": {
+            "nullable": true
+          },
+          "error": {
+            "type": "string",
+            "nullable": true,
+            "example": null
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ApiErrorResponse": {
+        "type": "object",
+        "description": "Standard error envelope (utils/responses.js errorResponse).",
+        "required": [
+          "success",
+          "data",
+          "error",
+          "message"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": false
+          },
+          "data": {
+            "nullable": true,
+            "example": null
+          },
+          "error": {
+            "type": "string",
+            "description": "Machine-readable error code",
+            "example": "VALIDATION_ERROR"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
       "EventEntity": {
         "type": "object",
         "required": [
@@ -1444,6 +3438,13 @@
           },
           "isBanned": {
             "type": "boolean"
+          },
+          "emailVerified": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -1457,7 +3458,7 @@
       },
       "RegistrationRequest": {
         "type": "object",
-        "description": "A potential provider's registration request.",
+        "description": "A potential provider's registration request, with the live state of the applicant's account.",
         "required": [
           "id",
           "status"
@@ -1476,6 +3477,51 @@
           },
           "status": {
             "$ref": "#/components/schemas/ApprovalStatus"
+          },
+          "fullName": {
+            "type": "string",
+            "description": "The applicant (contact person)"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "area": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "integer",
+            "nullable": true,
+            "description": "The applicant's account; null for legacy requests (cannot be approved)"
+          },
+          "username": {
+            "type": "string",
+            "nullable": true,
+            "description": "Generated from the organization at sign-up"
+          },
+          "emailVerified": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "An applicant must verify their email before approval"
+          },
+          "documentCount": {
+            "type": "integer"
+          },
+          "submittedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reviewedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "reviewedBy": {
+            "type": "integer",
+            "nullable": true
+          },
+          "adminNote": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -1505,6 +3551,376 @@
           "url": {
             "type": "string",
             "format": "uri"
+          }
+        }
+      },
+      "EventDeletionRequest": {
+        "type": "object",
+        "description": "A provider's request to delete one of their APPROVED (published) events, reviewed by an admin.",
+        "required": [
+          "id",
+          "eventId",
+          "providerId",
+          "reason",
+          "status",
+          "requestedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "example": 3
+          },
+          "eventId": {
+            "type": "integer",
+            "format": "int64",
+            "example": 110
+          },
+          "providerId": {
+            "type": "integer",
+            "format": "int64",
+            "example": 7
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000,
+            "example": "The event is cancelled because the venue is unavailable."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApprovalStatus"
+          },
+          "requestedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reviewedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "reviewedBy": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "Admin user id"
+          },
+          "adminNote": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 1000,
+            "description": "Admin's explanation (required when rejecting)"
+          }
+        }
+      },
+      "ProviderDeletionRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EventDeletionRequest"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "eventTitle": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          }
+        ]
+      },
+      "EventDeletionRequestReview": {
+        "description": "A deletion request with everything the admin needs to decide: the provider data and the event data/activity.",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EventDeletionRequest"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "type": "object",
+                "nullable": true,
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "username": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "organization": {
+                    "type": "string"
+                  },
+                  "phone": {
+                    "type": "string"
+                  },
+                  "area": {
+                    "type": "string"
+                  },
+                  "isBanned": {
+                    "type": "boolean"
+                  },
+                  "subscription": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "isActive": {
+                        "type": "boolean"
+                      },
+                      "startDate": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "nextBillingDate": {
+                        "type": "string",
+                        "format": "date"
+                      }
+                    }
+                  }
+                }
+              },
+              "event": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EventEntity"
+                  }
+                ],
+                "description": "The live event, or the snapshot taken when it was deleted."
+              },
+              "eventDeleted": {
+                "type": "boolean"
+              },
+              "activity": {
+                "type": "object",
+                "description": "Activity linked to the event (reservations, payments, interest, ratings).",
+                "properties": {
+                  "ticketsSold": {
+                    "type": "integer"
+                  },
+                  "reservations": {
+                    "type": "integer"
+                  },
+                  "reservedTickets": {
+                    "type": "integer"
+                  },
+                  "payments": {
+                    "type": "integer"
+                  },
+                  "paidTickets": {
+                    "type": "integer"
+                  },
+                  "revenue": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "interestedUsers": {
+                    "type": "integer"
+                  },
+                  "ratings": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "UserProfile": {
+        "type": "object",
+        "description": "The logged-in user's own profile. Provider-only fields appear for providers.",
+        "required": [
+          "id",
+          "username",
+          "email",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "example": 2
+          },
+          "username": {
+            "type": "string",
+            "example": "giannis_k"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "giannis.k@gmail.com"
+          },
+          "role": {
+            "$ref": "#/components/schemas/UserRole"
+          },
+          "organization": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "area": {
+            "type": "string"
+          }
+        }
+      },
+      "AccountUpdateInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "description": "Any subset of the three changes (at least one). `current_password` is required for an email or password change, and is checked whenever it is sent. Unknown fields are rejected (400).",
+        "properties": {
+          "new_username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 30,
+            "pattern": "^[a-zA-Z0-9_.]+$",
+            "description": "Applied immediately; stored lowercase; must be free."
+          },
+          "new_email": {
+            "type": "string",
+            "format": "email",
+            "description": "Starts the two-step email change (see the endpoint description). Not applied immediately."
+          },
+          "new_password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 8,
+            "maxLength": 128,
+            "description": "Applied immediately; logs out every other device."
+          },
+          "current_password": {
+            "type": "string",
+            "format": "password",
+            "maxLength": 128
+          }
+        }
+      },
+      "AccountUpdateResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserProfile"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "accountUrl": {
+                "type": "string",
+                "example": "/users/new_name",
+                "description": "URL of the account page (changes with the username)."
+              },
+              "changes": {
+                "type": "object",
+                "properties": {
+                  "usernameChanged": {
+                    "type": "boolean"
+                  },
+                  "emailChangeRequested": {
+                    "type": "boolean",
+                    "description": "true when an email change was started; `email` still holds the current address."
+                  },
+                  "passwordChanged": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AccountDeleteInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "current_password"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "format": "password",
+            "maxLength": 128
+          }
+        }
+      },
+      "SessionView": {
+        "type": "object",
+        "description": "One logged-in device. The session token is never returned.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Use it to log this device out."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "true for the session making this request."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this device logged in."
+          },
+          "lastActiveAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last time the session was extended (at most once a day)."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ipAddress": {
+            "type": "string",
+            "nullable": true
+          },
+          "userAgent": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "EmailChangeResult": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "changed"
+            ],
+            "description": "`approved`: the current inbox approved and a confirmation link was sent to the new address. `changed`: the email was replaced."
+          },
+          "newEmail": {
+            "type": "string",
+            "format": "email"
+          },
+          "emailChanged": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BanStatusResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "username": {
+            "type": "string"
+          },
+          "isBanned": {
+            "type": "boolean"
+          },
+          "sessionsRevoked": {
+            "type": "boolean",
+            "description": "true when a ban logged the account out everywhere"
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "false when the account already had this status (nothing done, no email)"
           }
         }
       }
@@ -1560,10 +3976,22 @@
         "content": {
           "application/json": {
             "schema": {
-              "type": "array",
-              "items": {
-                "$ref": "#/components/schemas/UserAccount"
-              }
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ApiSuccessResponse"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/UserAccount"
+                      }
+                    }
+                  }
+                }
+              ]
             }
           }
         }
@@ -1573,10 +4001,22 @@
         "content": {
           "application/json": {
             "schema": {
-              "type": "array",
-              "items": {
-                "$ref": "#/components/schemas/RegistrationRequest"
-              }
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ApiSuccessResponse"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RegistrationRequest"
+                      }
+                    }
+                  }
+                }
+              ]
             }
           }
         }
@@ -1586,10 +4026,205 @@
         "content": {
           "application/json": {
             "schema": {
-              "type": "array",
-              "items": {
-                "$ref": "#/components/schemas/ProviderDocument"
-              }
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ApiSuccessResponse"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProviderDocument"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "SignupAccepted": {
+        "description": "Sign-up received; a verification email was sent. Returned identically whether or not the email was already registered.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ApiSuccessResponse"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "username": {
+                          "type": "string",
+                          "example": "giorgos_p"
+                        },
+                        "email": {
+                          "type": "string",
+                          "format": "email",
+                          "example": "giorgos@example.gr"
+                        },
+                        "emailVerified": {
+                          "type": "boolean",
+                          "example": false
+                        }
+                      }
+                    },
+                    "message": {
+                      "example": "Sign-up received. Check your email for a link to verify your account."
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "EmailVerified": {
+        "description": "Email verified; the account can now log in.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ApiSuccessResponse"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "emailVerified": {
+                          "type": "boolean",
+                          "example": true
+                        }
+                      }
+                    },
+                    "message": {
+                      "example": "Email verified. You can now log in."
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "VerificationResent": {
+        "description": "Request accepted. Returned identically for unknown, verified and unverified emails.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ApiSuccessResponse"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "email": {
+                          "type": "string",
+                          "format": "email",
+                          "example": "giorgos@example.gr"
+                        }
+                      }
+                    },
+                    "message": {
+                      "example": "If an account with this email exists and is not verified yet, a new verification link has been sent."
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AuthBadRequest": {
+        "description": "Invalid input. Error codes: VALIDATION_ERROR, INVALID_JSON, USERNAME_IS_ALREADY_TAKEN, INVALID_USERNAME, PASSWORD_TOO_SHORT, PASSWORD_TOO_LONG, INVALID_TOKEN (verification or password reset link invalid/used/expired), TOKEN_EXPIRED.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorResponse"
+            },
+            "example": {
+              "success": false,
+              "data": null,
+              "error": "USERNAME_IS_ALREADY_TAKEN",
+              "message": "Username is already taken. Please try another."
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "No valid session (not logged in, or the session is invalid/expired).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorResponse"
+            },
+            "example": {
+              "success": false,
+              "data": null,
+              "error": "UNAUTHORIZED",
+              "message": "Authentication required."
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Authenticated, but not allowed. Error codes: FORBIDDEN (role not allowed), ACCOUNT_BANNED, FORBIDDEN_FIELD (admin-only field sent by a non-admin).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorResponse"
+            },
+            "example": {
+              "success": false,
+              "data": null,
+              "error": "FORBIDDEN",
+              "message": "You do not have permission to perform this action."
+            }
+          }
+        }
+      },
+      "EventNotEditable": {
+        "description": "The event is no longer pending (already APPROVED or REJECTED), so a provider cannot edit it.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorResponse"
+            },
+            "example": {
+              "success": false,
+              "data": null,
+              "error": "EVENT_NOT_EDITABLE",
+              "message": "This event is APPROVED and can no longer be edited. Only events pending approval can be changed."
+            }
+          }
+        }
+      },
+      "TooManyRequests": {
+        "description": "Rate limit exceeded. The message names the limit, e.g. \"Too many failed login attempts, please try again later.\", \"Too many sign-up attempts, please try again later.\", \"Too many email requests, please try again later.\" or \"Too many attempts, please try again later.\"",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorResponse"
+            },
+            "example": {
+              "success": false,
+              "data": null,
+              "error": "TOO_MANY_REQUESTS",
+              "message": "Too many attempts, please try again later."
             }
           }
         }
@@ -1605,6 +4240,126 @@
       },
       "Conflict": {
         "description": "Conflict — the event is full / no capacity available"
+      },
+      "DeletionConflict": {
+        "description": "The request conflicts with the event or request state. Error codes: DELETION_REQUEST_REQUIRED (published event, submit a deletion request), DELETION_REQUEST_NOT_NEEDED (event not published, delete it directly), DELETION_ALREADY_REQUESTED, REQUEST_ALREADY_REVIEWED.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorResponse"
+            },
+            "example": {
+              "success": false,
+              "data": null,
+              "error": "DELETION_REQUEST_REQUIRED",
+              "message": "This event is published. Submit a deletion request for an administrator to review instead."
+            }
+          }
+        }
+      },
+      "InvalidCredentials": {
+        "description": "Login rejected. The same standard response is returned for every rejection, for email and username login alike: unknown account, wrong password, unverified email or banned account.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorResponse"
+            },
+            "example": {
+              "success": false,
+              "data": null,
+              "error": "INVALID_CREDENTIALS",
+              "message": "Invalid login credentials."
+            }
+          }
+        }
+      },
+      "MethodNotAllowed": {
+        "description": "The URL exists but does not support this HTTP method (see the Allow header).",
+        "headers": {
+          "Allow": {
+            "schema": {
+              "type": "string",
+              "example": "GET, HEAD"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorResponse"
+            },
+            "example": {
+              "success": false,
+              "data": null,
+              "error": "METHOD_NOT_ALLOWED",
+              "message": "Method POST is not allowed on this URL."
+            }
+          }
+        }
+      },
+      "NotImplemented": {
+        "description": "Documented endpoint that is not implemented yet (placeholder).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorResponse"
+            },
+            "example": {
+              "success": false,
+              "data": null,
+              "error": "NOT_IMPLEMENTED",
+              "message": "Account update is not implemented yet."
+            }
+          }
+        }
+      },
+      "InvalidPassword": {
+        "description": "The current password is wrong",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorResponse"
+            },
+            "example": {
+              "success": false,
+              "data": null,
+              "error": "INVALID_PASSWORD",
+              "message": "The current password is incorrect."
+            }
+          }
+        }
+      },
+      "OwnerOnly": {
+        "description": "The URL belongs to another account. Admins are refused too: these operations always act on the logged-in account, so they can only be done by the owner.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorResponse"
+            },
+            "example": {
+              "success": false,
+              "data": null,
+              "error": "FORBIDDEN",
+              "message": "You can only manage your own account."
+            }
+          }
+        }
+      },
+      "InvalidOrigin": {
+        "description": "The request comes from a page that is not a trusted origin (CSRF protection)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorResponse"
+            },
+            "example": {
+              "success": false,
+              "data": null,
+              "error": "INVALID_ORIGIN",
+              "message": "Requests from this origin are not allowed."
+            }
+          }
+        }
       }
     }
   }

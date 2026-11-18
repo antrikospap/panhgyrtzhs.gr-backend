@@ -1,6 +1,6 @@
 import { eventDeletionRequests } from '../data/eventDeletionRequests.js';
 import { events } from '../data/events.js';
-import { successResponse } from '../utils/response.js';
+import { successResponse } from '../utils/responses.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { asyncHandler, getNextId } from '../utils/helpers.js';
 import { ApprovalStatus } from '../config/constants.js';

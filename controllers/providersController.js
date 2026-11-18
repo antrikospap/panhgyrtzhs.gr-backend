@@ -1,8 +1,11 @@
-import { registrationRequests, providerDocuments } from '../data/providersStore.js';
+import { registrationRequests } from '../data/registrationRequests.js';
+import { providerDocuments } from '../data/providerDocuments.js';
 import { events } from '../data/events.js';
 import { users } from '../data/users.js';
 import * as usersService from '../services/usersService.js';
-import { successResponse, errorResponse } from '../utils/response.js';
+import * as eventsService from '../services/eventsService.js';
+import * as eventDeletionService from '../services/eventDeletionService.js';
+import { successResponse, errorResponse } from '../utils/responses.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { asyncHandler, getNextId } from '../utils/helpers.js';
 import { ApprovalStatus, UserRole } from '../config/constants.js';
@@ -121,12 +124,14 @@ export const updateEvent = asyncHandler(async (req, res) => {
   const providerId = parseInt(req.params.providerid, 10);
   const eventId = parseInt(req.params.eventid, 10);
 
-  const event = events.find((e) => e.eventID === eventId && e.providerId === providerId);
-  if (!event) {
+  const existing = events.find((e) => e.eventID === eventId && e.providerId === providerId);
+  if (!existing) {
     throw new AppError('Event not found or unauthorized', 404, 'NOT_FOUND');
   }
 
-  Object.assign(event, req.body);
+  // Delegates to eventsService so mass-assignment protection and the "providers may only
+  // edit a PENDING event" rule are enforced the same way as everywhere else in the app.
+  const event = eventsService.updateEvent(eventId, req.body, req.user);
 
   return res.json(successResponse(event, 'Event updated successfully.'));
 });
@@ -138,12 +143,9 @@ export const deleteEvent = asyncHandler(async (req, res) => {
   const providerId = parseInt(req.params.providerid, 10);
   const eventId = parseInt(req.params.eventid, 10);
 
-  const index = events.findIndex((e) => e.eventID === eventId && e.providerId === providerId);
-  if (index === -1) {
-    throw new AppError('Event not found or unauthorized', 404, 'NOT_FOUND');
-  }
-
-  events.splice(index, 1);
+  // Delegates to eventDeletionService: a PENDING/REJECTED event is deleted directly, but an
+  // APPROVED (published) one is refused (409) — it must go through a deletion request instead.
+  eventDeletionService.deleteProviderEvent(providerId, eventId, req.user);
 
   return res.json(successResponse(null, 'Event deleted successfully.'));
 });
