@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import * as providersController from '../controllers/providersController.js';
 import * as eventDeletionController from '../controllers/eventDeletionController.js';
+import * as providerRegistrationController from '../controllers/providerRegistrationController.js';
 import { requireAuth, requireRole, requireSelfOrAdmin, methodNotAllowed } from '../middleware/auth.js';
-import { validate } from '../middleware/validation.js';
-import { isNonEmptyString, isValidEmail, isPositiveIntegerString, isTextUpTo } from '../utils/validators.js';
-import { UserRole, DeletionRequestRules } from '../config/constants.js';
+import { rejectUnknownFields, validate } from '../middleware/validation.js';
+import { isNonEmptyString, isValidEmail, isPositiveIntegerString, isTextUpTo, isValidEnumValue } from '../utils/validators.js';
+import { ApprovalStatus, UserRole, DeletionRequestRules, ProviderRegistrationRules } from '../config/constants.js';
 
 /**
  * Providers router — manages provider signup, events, subscriptions, 
@@ -36,6 +37,57 @@ router.post(
   }),
   providersController.registerProvider
 );
+
+const adminOnly = [requireAuth, requireRole(UserRole.ADMIN)];
+
+/**
+ * Provider registration requests (admin only). Literal paths, registered before the :providerid routes.
+ *   GET /providers/registration-requests?status=              - list (optional status filter)
+ *   GET /providers/registration-requests/:requestid/documents - submitted documents
+ *   PUT /providers/registration-requests/:requestid/status    - { status: APPROVED|REJECTED, adminNote }
+ */
+const REQUESTS = '/providers/registration-requests';
+router.all(REQUESTS, ...adminOnly);
+router.get(
+  REQUESTS,
+  rejectUnknownFields('query', ['status']),
+  validate('query', {
+    status: {
+      required: false,
+      validator: (value) => isValidEnumValue(value, ApprovalStatus),
+      message: 'status must be PENDING, APPROVED or REJECTED.',
+    },
+  }),
+  providerRegistrationController.listRegistrationRequests,
+);
+router.all(REQUESTS, methodNotAllowed('GET', 'HEAD'));
+
+const REQUEST_DOCUMENTS = `${REQUESTS}/:requestid/documents`;
+router.all(REQUEST_DOCUMENTS, ...adminOnly);
+router.get(REQUEST_DOCUMENTS, validate('params', idParam('requestid')), providerRegistrationController.listRequestDocuments);
+router.all(REQUEST_DOCUMENTS, methodNotAllowed('GET', 'HEAD'));
+
+const REQUEST_STATUS = `${REQUESTS}/:requestid/status`;
+router.all(REQUEST_STATUS, ...adminOnly);
+router.put(
+  REQUEST_STATUS,
+  validate('params', idParam('requestid')),
+  rejectUnknownFields('body', ['status', 'adminNote']),
+  validate('body', {
+    status: {
+      required: true,
+      validator: (value) => value === ApprovalStatus.APPROVED || value === ApprovalStatus.REJECTED,
+      message: 'Status must be APPROVED or REJECTED.',
+    },
+    adminNote: {
+      required: false,
+      validator: isTextUpTo(ProviderRegistrationRules.ADMIN_NOTE_MAX_LENGTH),
+      message: `adminNote must be a non-empty text of at most ${ProviderRegistrationRules.ADMIN_NOTE_MAX_LENGTH} characters.`,
+    },
+  }),
+  providerRegistrationController.reviewRegistrationRequest,
+);
+router.all(REQUEST_STATUS, methodNotAllowed('PUT'));
 
 /**
  * Provider Home landing page placeholder
@@ -79,18 +131,18 @@ router.delete(
 );
 
 /**
- * @route   POST /providers/{providerid}/events/{eventid}/deletion-request
+ * @route   POST /providers/{providerid}/events/{eventid}/deletion-requests
  * @access  Private (Provider)
  */
 router.post(
-  '/providers/:providerid/events/:eventid/deletion-request',
+  '/providers/:providerid/events/:eventid/deletion-requests',
   ...providerOnly,
   validate('params', { ...idParam('providerid'), ...idParam('eventid') }),
   validate('body', {
     reason: {
       required: true,
-      validator: isTextUpTo(DeletionRequestRules?.REASON_MAX_LENGTH || 200),
-      message: 'A valid reason for deletion is required.',
+      validator: isTextUpTo(DeletionRequestRules.REASON_MAX_LENGTH),
+      message: `A reason of at most ${DeletionRequestRules.REASON_MAX_LENGTH} characters is required.`,
     },
   }),
   eventDeletionController.requestEventDeletion
@@ -127,36 +179,6 @@ router.put(
   ...providerOnly, 
   validate('params', idParam('providerid')), 
   providersController.updateSubscription
-);
-
-/**
- * @route   GET /providers/registration-requests
- * @access  Private (Admin)
- */
-router.get('/providers/registration-requests', requireAuth, requireRole(UserRole.ADMIN), providersController.getRegistrationRequests);
-
-/**
- * @route   GET /providers/registration-requests/{requestid}/documents
- * @access  Private (Admin)
- */
-router.get(
-  '/providers/registration-requests/:requestid/documents', 
-  requireAuth, 
-  requireRole(UserRole.ADMIN), 
-  validate('params', idParam('requestid')), 
-  providersController.getRequestDocuments
-);
-
-/**
- * @route   PUT /providers/registration-requests/{requestid}/status
- * @access  Private (Admin)
- */
-router.put(
-  '/providers/registration-requests/:requestid/status', 
-  requireAuth, 
-  requireRole(UserRole.ADMIN), 
-  validate('params', idParam('requestid')), 
-  providersController.setRegistrationRequestStatus
 );
 
 /**
