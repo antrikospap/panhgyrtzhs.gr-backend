@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import * as controller from '../controllers/userEventsController.js';
-import { auth } from '../middleware/auth.js';
+import { requireAuth } from '../middleware/auth.js';
 
 const router = Router();
 const userEventsPath = '/users/:userid';
-const access = [auth, controller.requireEventOwner];
+const access = [requireAuth, controller.requireEventOwner];
 
 router.get(`${userEventsPath}/my-events`, access, controller.getMyEvents);
 router.post(`${userEventsPath}/my-events`, access, controller.addMyEvent);
