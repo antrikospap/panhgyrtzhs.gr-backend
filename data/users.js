@@ -5,7 +5,6 @@ import { UserRole } from '../config/constants.js';
  * @property {number} id
  * @property {string} username
  * @property {string} email
- * @property {string} password - mock-only plaintext password, never returned by the real API
  * @property {string} role - one of UserRole
  * @property {boolean} isBanned
  * @property {string} [organization] - providers only
