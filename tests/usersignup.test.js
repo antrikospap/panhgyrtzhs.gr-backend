@@ -11,7 +11,14 @@ import { randomBytes } from 'node:crypto';
 process.env.NODE_ENV = 'test';
 process.env.BETTER_AUTH_SECRET = randomBytes(32).toString('base64');
 process.env.RATE_LIMIT_MAX = '1000';
-process.env.AUTH_RATE_LIMIT_MAX = '1000';
+process.env.LOGIN_RATE_LIMIT_MAX = '1000';
+process.env.LOGIN_ACCOUNT_RATE_LIMIT_MAX = '1000';
+process.env.SIGNUP_RATE_LIMIT_MAX = '1000';
+process.env.EMAIL_RATE_LIMIT_MAX = '1000';
+process.env.EMAIL_RECIPIENT_RATE_LIMIT_MAX = '1000';
+process.env.TOKEN_RATE_LIMIT_MAX = '1000';
+process.env.ACCOUNT_PASSWORD_RATE_LIMIT_MAX = '1000';
+process.env.EMAIL_CHANGE_RATE_LIMIT_MAX = '1000';
 
 const { default: app } = await import('../app.js');
 const { authDb } = await import('../data/authStore.js');

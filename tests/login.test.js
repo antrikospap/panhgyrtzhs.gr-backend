@@ -311,11 +311,12 @@ describe('/users/:username is closed to the public', () => {
     assert.equal((await fetch(`${server.baseUrl}/users/giannis_k`, { method: 'HEAD', headers: { Cookie: owner } })).status, 200);
   });
 
-  it('answers account PUT/DELETE (placeholders) with 501 for the owner and 403 for others', async () => {
+  it('routes account PUT/DELETE to the owner (400 without a body here) and answers 403 for others', async () => {
+    // Full behaviour of these endpoints: tests/accountSettings.test.js.
     for (const method of ['PUT', 'DELETE']) {
       const own = await fetch(`${server.baseUrl}/users/giannis_k`, { method, headers: { Cookie: owner } });
-      assert.equal(own.status, 501, method);
-      assert.equal((await own.json()).error, 'NOT_IMPLEMENTED');
+      assert.equal(own.status, 400, method);
+      assert.equal((await own.json()).error, 'VALIDATION_ERROR');
       const other = await fetch(`${server.baseUrl}/users/giannis_k`, { method, headers: { Cookie: otherUser } });
       assert.equal(other.status, 403, method);
     }
@@ -343,12 +344,13 @@ describe('/users/:username is closed to the public', () => {
     assert.equal((await res.json()).error, 'ACCOUNT_BANNED');
   });
 
-  it('keeps CORS preflight working for public routes', async () => {
+  it('answers CORS preflights for the trusted frontend origin (credentials allowed)', async () => {
     const res = await fetch(`${server.baseUrl}/events`, {
       method: 'OPTIONS',
       headers: { Origin: 'http://localhost:5173', 'Access-Control-Request-Method': 'GET' },
     });
-    assert.equal(res.status, 200);
-    assert.ok(res.headers.get('access-control-allow-origin'));
+    assert.equal(res.status, 204);
+    assert.equal(res.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+    assert.equal(res.headers.get('access-control-allow-credentials'), 'true');
   });
 });

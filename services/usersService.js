@@ -77,6 +77,23 @@ export function syncUserProfile({ id, username, email, role, isBanned }) {
 }
 
 /**
+ * Stores the provider-only profile fields (organization, phone, area) when a provider registration
+ * is approved (services/providerRegistrationService.js). These fields live only in the application
+ * profile, never in the Better Auth store, so they are written here directly. The role itself is
+ * changed in the Better Auth store and mirrored by syncUserProfile.
+ * @param {number} id
+ * @param {{organization: string, phone: string, area: string}} details
+ * @throws {AppError} 404 NOT_FOUND when the profile does not exist
+ */
+export function setProviderDetails(id, { organization, phone, area }) {
+  const profile = users.find((u) => u.id === id);
+  if (!profile) {
+    throw new AppError(`User ${id} not found.`, 404, 'NOT_FOUND');
+  }
+  Object.assign(profile, { organization, phone, area });
+}
+
+/**
  * Removes a user's application profile (e.g. an unverified account that was deleted).
  * Called by Better Auth's user-delete database hook (config/auth.js). No-op if absent.
  * @param {number} id

@@ -12,9 +12,36 @@ import { UserRole } from '../config/constants.js';
  */
 
 /**
+ * Reads the Better Auth session of the request and forwards to the browser every cookie Better Auth
+ * sets while doing so:
+ *   - a sliding-session refresh: once a session is older than `session.updateAge` (1 day), Better
+ *     Auth extends it on the server AND re-issues the cookie with a new Max-Age. Without forwarding
+ *     it, the browser cookie would still expire 7 days after login, logging active users out;
+ *   - the removal of a stale cookie (expired or revoked session), so the browser stops sending it.
+ * A response that sets a cookie is marked `Cache-Control: no-store`, so no cache ever stores or
+ * replays it for another user.
+ * @param {import('express').Request} req
+ * @param {import('express').Response} res
+ * @returns {Promise<{user: Object, session: Object}|null>} the session, or null when there is none
+ */
+async function readSession(req, res) {
+  const { headers, response } = await betterAuth.api.getSession({
+    headers: fromNodeHeaders(req.headers),
+    returnHeaders: true,
+  });
+  const setCookies = headers.getSetCookie();
+  if (setCookies.length) {
+    for (const cookie of setCookies) res.append('Set-Cookie', cookie);
+    res.set('Cache-Control', 'no-store');
+  }
+  return response;
+}
+
+/**
  * Authentication middleware. Reads the Better Auth session from the request (session cookie)
  * and rejects the request when there is none, it is invalid/expired, or the account is banned.
  * On success it attaches `req.user` (AuthenticatedUser) and `req.session` for later handlers.
+ * Refreshed or cleared session cookies are forwarded to the browser (see readSession).
  *
  * Responds through the error handler with:
  *   401 UNAUTHORIZED   - no valid session
@@ -31,7 +58,7 @@ import { UserRole } from '../config/constants.js';
 export async function requireAuth(req, res, next) {
   res.set('Cache-Control', 'no-store');
   try {
-    const result = await betterAuth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+    const result = await readSession(req, res);
 
     if (!result) {
       return next(new AppError('Authentication required.', 401, 'UNAUTHORIZED'));
@@ -57,7 +84,9 @@ export async function requireAuth(req, res, next) {
  * Optional authentication for public routes whose answer depends on who is asking
  * (e.g. an event's owner may see its own unpublished event). Attaches `req.user` when the request
  * carries a valid, non-banned session; otherwise continues as a guest. Never rejects the request.
- * Responses of such routes vary by session, so `Vary: Cookie` is added for caches.
+ * Responses of such routes vary by session, so `Vary: Cookie` is added for caches. Refreshed or
+ * cleared session cookies are forwarded too, and such a response is marked no-store (see readSession);
+ * guests without a session cookie get no Set-Cookie, so their responses stay cacheable.
  * @param {import('express').Request} req
  * @param {import('express').Response} res
  * @param {import('express').NextFunction} next
@@ -65,7 +94,7 @@ export async function requireAuth(req, res, next) {
 export async function optionalAuth(req, res, next) {
   res.vary('Cookie');
   try {
-    const result = await betterAuth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+    const result = await readSession(req, res);
     if (result && !result.user.isBanned) {
       req.user = {
         id: Number(result.user.id),
@@ -110,6 +139,34 @@ export function requireSelfOrAdmin(paramName, { field = 'id' } = {}) {
       return next();
     }
     return next(new AppError('You can only act on your own account.', 403, 'FORBIDDEN'));
+  };
+}
+
+/**
+ * Owner-only middleware: allows the request only when the `:username` route parameter is the
+ * authenticated user's own username (case-insensitive). Unlike requireSelfOrAdmin, admins are NOT
+ * exempt. Use it for account self-service (password, email, username, deletion, sessions): those
+ * Better Auth operations always act on the account of the CURRENT session, so letting an admin
+ * through on someone else's URL would change the admin's own account instead.
+ * Must be placed after `requireAuth`.
+ *
+ * Responds through the error handler with:
+ *   401 UNAUTHORIZED - no authenticated user
+ *   403 FORBIDDEN    - the URL belongs to another account (admins included)
+ *
+ * @param {string} [paramName='username']
+ * @returns {import('express').RequestHandler}
+ */
+export function requireSelf(paramName = 'username') {
+  return (req, res, next) => {
+    if (!req.user) {
+      return next(new AppError('Authentication required.', 401, 'UNAUTHORIZED'));
+    }
+    const requested = String(req.params[paramName] ?? '').toLowerCase();
+    if (requested !== '' && requested === String(req.user.username ?? '').toLowerCase()) {
+      return next();
+    }
+    return next(new AppError('You can only manage your own account.', 403, 'FORBIDDEN'));
   };
 }
 

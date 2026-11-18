@@ -43,7 +43,7 @@ describe('setUserBanStatus', () => {
     assert.equal((await api('/users/kostas_d', { cookie: cookieA })).status, 200);
 
     const result = await setUserBanStatus(4, true, ADMIN);
-    assert.deepEqual(result, { id: 4, username: 'kostas_d', isBanned: true, sessionsRevoked: true });
+    assert.deepEqual(result, { id: 4, username: 'kostas_d', isBanned: true, sessionsRevoked: true, changed: true });
 
     assert.equal(authUser(4).isBanned, true, 'source of truth updated');
     assert.equal(profile(4).isBanned, true, 'users.js mirror updated by the hook');

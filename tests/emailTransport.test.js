@@ -1,6 +1,6 @@
 /**
- * Tests for M3: explicit EMAIL_TRANSPORT with safe defaults, refused in production unless
- * "disabled", capped dev outbox, startup warnings.
+ * Tests for M3: explicit EMAIL_TRANSPORT with safe defaults, console/memory refused in production,
+ * smtp configuration checks, capped dev outbox, startup warnings.
  * Transport selection happens at module load, so each case runs in a fresh Node process.
  * Run with: npm test
  */
@@ -66,7 +66,7 @@ describe('production safety', () => {
   it('refuses an unknown transport in any environment', () => {
     const result = run({ NODE_ENV: 'development', EMAIL_TRANSPORT: 'smtp-typo' });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /EMAIL_TRANSPORT must be one of console, memory, disabled/);
+    assert.match(result.stderr, /EMAIL_TRANSPORT must be one of smtp, console, memory, disabled/);
   });
 
   it('disabled: keeps nothing and never logs the email contents or links', () => {
@@ -79,7 +79,65 @@ describe('production safety', () => {
 
   it('warns at startup when email delivery is silently disabled outside production', () => {
     const result = run({ NODE_ENV: undefined, EMAIL_TRANSPORT: undefined });
-    assert.match(result.stderr, /Email delivery is disabled \(NODE_ENV is not "development" or "test"\)/);
+    assert.match(result.stderr, /Email delivery is disabled \(EMAIL_TRANSPORT is not set and NODE_ENV is not "development" or "test"\)/);
+  });
+
+  it('warns at startup when EMAIL_TRANSPORT=disabled is set explicitly, even in production', () => {
+    const result = run({ NODE_ENV: 'production', EMAIL_TRANSPORT: 'disabled' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /Email delivery is disabled \(EMAIL_TRANSPORT=disabled\)/);
+  });
+});
+
+describe('smtp transport', () => {
+  // An unreachable local port: the connection is refused immediately, so no email can leave the machine.
+  const SMTP_ENV = {
+    EMAIL_TRANSPORT: 'smtp',
+    SMTP_HOST: '127.0.0.1',
+    SMTP_PORT: '9',
+    SMTP_USER: 'user',
+    SMTP_PASS: 'pass',
+    EMAIL_FROM: 'noreply@panhgyrtzhs.gr',
+  };
+
+  it('is allowed in production', () => {
+    const result = run({ NODE_ENV: 'production', ...SMTP_ENV });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.summary.transport, 'smtp');
+  });
+
+  it('refuses to start when an SMTP variable is missing', () => {
+    const result = run({ NODE_ENV: 'production', ...SMTP_ENV, SMTP_PASS: undefined, EMAIL_FROM: '  ' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /EMAIL_TRANSPORT=smtp requires these environment variables: SMTP_PASS, EMAIL_FROM/);
+  });
+
+  for (const port of ['abc', '0', '70000', '2.5']) {
+    it(`refuses to start with SMTP_PORT="${port}"`, () => {
+      const result = run({ NODE_ENV: 'development', ...SMTP_ENV, SMTP_PORT: port });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /SMTP_PORT must be a valid port number/);
+    });
+  }
+
+  it('refuses the Mailtrap sandbox in production (it captures the live links instead of delivering them)', () => {
+    const result = run({ NODE_ENV: 'production', ...SMTP_ENV, SMTP_HOST: 'Sandbox.smtp.mailtrap.io' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /is a testing sandbox/);
+  });
+
+  it('allows the Mailtrap sandbox outside production', () => {
+    const result = run({ NODE_ENV: 'development', ...SMTP_ENV, SMTP_HOST: 'sandbox.smtp.mailtrap.io' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.summary.transport, 'smtp');
+  });
+
+  it('never keeps sent emails in the dev outbox and logs failures without the contents', () => {
+    const result = run({ NODE_ENV: 'production', ...SMTP_ENV }, { send: 2 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.summary.outbox, 0);
+    assert.match(result.stderr, /Failed to send "Verify your email address/);
+    assert.doesNotMatch(result.stdout + result.stderr, /SECRET-TOKEN/);
   });
 });
 

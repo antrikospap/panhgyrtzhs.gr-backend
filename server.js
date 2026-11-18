@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import app from './app.js';
-import { purgeUnverifiedAccounts } from './services/authService.js';
+import { purgeExpiredAuthRecords, purgeUnverifiedAccounts } from './services/authService.js';
 import { AuthRules } from './config/constants.js';
 import { createGracefulShutdown, registerProcessHandlers } from './utils/lifecycle.js';
 
@@ -12,22 +12,31 @@ const server = app.listen(PORT, () => {
 });
 
 /**
- * Periodically deletes accounts that never verified their email (frees their email and username,
- * and removes accounts someone may have registered with another person's email).
- * Runs once at startup, then every UNVERIFIED_CLEANUP_INTERVAL_MS. unref() so it never keeps the
- * process alive on its own.
+ * Periodic auth cleanup. Runs once at startup, then every AUTH_CLEANUP_INTERVAL_MS. unref() so it
+ * never keeps the process alive on its own. Each step runs even if the other one fails.
+ *   - deletes accounts that never verified their email (frees their email and username, and removes
+ *     accounts someone may have registered with another person's email);
+ *   - deletes expired password-reset tokens and expired sessions (they would pile up in memory).
  */
-async function runUnverifiedCleanup() {
+async function runAuthCleanup() {
   try {
     const deleted = await purgeUnverifiedAccounts();
     if (deleted > 0) console.info(`[auth] Deleted ${deleted} unverified account(s) older than 24h.`);
   } catch (error) {
     console.error('[auth] Unverified-account cleanup failed:', error);
   }
+  try {
+    const { verifications, sessions } = await purgeExpiredAuthRecords();
+    if (verifications + sessions > 0) {
+      console.info(`[auth] Deleted ${verifications} expired token(s) and ${sessions} expired session(s).`);
+    }
+  } catch (error) {
+    console.error('[auth] Expired token/session cleanup failed:', error);
+  }
 }
 
-runUnverifiedCleanup();
-const cleanupTimer = setInterval(runUnverifiedCleanup, AuthRules.UNVERIFIED_CLEANUP_INTERVAL_MS);
+runAuthCleanup();
+const cleanupTimer = setInterval(runAuthCleanup, AuthRules.AUTH_CLEANUP_INTERVAL_MS);
 cleanupTimer.unref();
 
 // Graceful shutdown on SIGTERM/SIGINT, and a controlled exit on unexpected errors.

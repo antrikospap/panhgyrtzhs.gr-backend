@@ -86,3 +86,51 @@ describe('session cookie Secure flag', () => {
     assert.doesNotMatch(result.stdout, /;\s*Secure/i);
   });
 });
+
+describe('cross-site session cookie (CROSS_SITE_COOKIES, e.g. frontend and API on two onrender.com hosts)', () => {
+  const RENDER_ENV = {
+    NODE_ENV: 'production',
+    BETTER_AUTH_URL: 'https://panhgyrtzhs-api.onrender.com',
+    TRUSTED_ORIGINS: 'https://panhgyrtzhs.onrender.com',
+    CROSS_SITE_COOKIES: 'true',
+  };
+
+  /** Signs in, then signs out with that cookie, and prints both Set-Cookie headers as JSON. */
+  const SIGN_IN_AND_OUT = `${SIGN_IN_AND_PRINT_COOKIE.slice(0, SIGN_IN_AND_PRINT_COOKIE.indexOf('process.stdout.write'))}
+  const signIn = res.headers.getSetCookie().find((c) => c.includes('session_token='));
+  const out = await auth.api.signOut({ headers: new Headers({ cookie: signIn.split(';')[0] }), asResponse: true });
+  const signOut = out.headers.getSetCookie().find((c) => c.includes('session_token='));
+  process.stdout.write(JSON.stringify({ signIn, signOut }));
+`;
+
+  it('is SameSite=None; Secure; Partitioned, and the logout cookie matches so the browser deletes it', () => {
+    const result = runWith(RENDER_ENV, SIGN_IN_AND_OUT);
+    assert.equal(result.status, 0, result.stderr);
+    const { signIn, signOut } = JSON.parse(result.stdout);
+    for (const cookie of [signIn, signOut]) {
+      assert.match(cookie, /^__Secure-better-auth\.session_token=/);
+      assert.match(cookie, /;\s*SameSite=None/i);
+      assert.match(cookie, /;\s*Secure/i);
+      assert.match(cookie, /;\s*Partitioned/i);
+      assert.match(cookie, /;\s*HttpOnly/i);
+    }
+    assert.match(signOut, /Max-Age=0/);
+  });
+
+  it('stays SameSite=Lax by default (same-site setups: custom domains or a rewrite proxy)', () => {
+    const result = runWith({ ...RENDER_ENV, CROSS_SITE_COOKIES: undefined }, SIGN_IN_AND_PRINT_COOKIE);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /;\s*SameSite=Lax/i);
+    assert.doesNotMatch(result.stdout, /Partitioned/i);
+  });
+
+  it('refuses to start without TRUSTED_ORIGINS, or with an unknown value', () => {
+    const noOrigins = loadConfig({ ...RENDER_ENV, TRUSTED_ORIGINS: '' });
+    assert.notEqual(noOrigins.status, 0);
+    assert.match(noOrigins.stderr, /CROSS_SITE_COOKIES=true requires TRUSTED_ORIGINS/);
+
+    const typo = loadConfig({ ...RENDER_ENV, CROSS_SITE_COOKIES: 'yes' });
+    assert.notEqual(typo.status, 0);
+    assert.match(typo.stderr, /CROSS_SITE_COOKIES must be "true" or "false"/);
+  });
+});

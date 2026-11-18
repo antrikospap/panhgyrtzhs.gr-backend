@@ -41,6 +41,19 @@ export const MyEventStatus = Object.freeze({
 });
 
 /**
+ * Limits for provider registration requests (POST /providersignup and the admin review).
+ */
+export const ProviderRegistrationRules = Object.freeze({
+  FULL_NAME_MAX_LENGTH: 100,
+  ORGANIZATION_MAX_LENGTH: 200,
+  AREA_MAX_LENGTH: 100,
+  ADMIN_NOTE_MAX_LENGTH: 1000,
+  /** verificationFiles: 1 to this many https:// document links. */
+  MAX_VERIFICATION_FILES: 5,
+  URL_MAX_LENGTH: 2048,
+});
+
+/**
  * Limits for event deletion requests (provider reason and admin note).
  */
 export const DeletionRequestRules = Object.freeze({
@@ -64,6 +77,9 @@ export const AuthRules = Object.freeze({
   PASSWORD_RESET_TOKEN_EXPIRES_IN_SECONDS: 60 * 60,
   /** Accounts whose email is still unverified after this long are deleted (frees email + username). */
   UNVERIFIED_ACCOUNT_TTL_MS: 24 * 60 * 60 * 1000,
-  /** How often the unverified-account cleanup runs (server.js). */
-  UNVERIFIED_CLEANUP_INTERVAL_MS: 15 * 60 * 1000,
+  /**
+   * How often the auth cleanup runs (server.js): unverified accounts older than
+   * UNVERIFIED_ACCOUNT_TTL_MS, expired password-reset tokens and expired sessions.
+   */
+  AUTH_CLEANUP_INTERVAL_MS: 15 * 60 * 1000,
 });

@@ -111,7 +111,8 @@ describe('BETTER_AUTH_SECRET check (config/auth.js)', () => {
 
   /** Imports config/auth.js in a fresh Node process with the given environment overrides. */
   function loadConfigWith(env) {
-    const childEnv = { ...process.env, ...env };
+    // No inherited TRUSTED_ORIGINS: the test helper's http:// origin is (rightly) refused in production.
+    const childEnv = { ...process.env, TRUSTED_ORIGINS: '', ...env };
     for (const [key, value] of Object.entries(env)) if (value === undefined) delete childEnv[key];
     return spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(configUrl)});`], {
       cwd: projectRoot,

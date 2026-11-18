@@ -8,8 +8,23 @@ import { randomBytes } from 'node:crypto';
 
 process.env.NODE_ENV = 'test';
 process.env.BETTER_AUTH_SECRET ??= randomBytes(32).toString('base64');
-process.env.RATE_LIMIT_MAX = '1000';
-process.env.AUTH_RATE_LIMIT_MAX = '1000';
+process.env.RATE_LIMIT_MAX ??= '1000';
+/** The frontend origin the tests act as (CORS and the origin check trust it). */
+export const FRONTEND_ORIGIN = 'http://localhost:5173';
+process.env.TRUSTED_ORIGINS ??= FRONTEND_ORIGIN;
+// Lift every auth limit, unless the test file set its own value before importing this module.
+for (const name of [
+  'LOGIN_RATE_LIMIT_MAX',
+  'LOGIN_ACCOUNT_RATE_LIMIT_MAX',
+  'SIGNUP_RATE_LIMIT_MAX',
+  'EMAIL_RATE_LIMIT_MAX',
+  'EMAIL_RECIPIENT_RATE_LIMIT_MAX',
+  'TOKEN_RATE_LIMIT_MAX',
+  'ACCOUNT_PASSWORD_RATE_LIMIT_MAX',
+  'EMAIL_CHANGE_RATE_LIMIT_MAX',
+]) {
+  process.env[name] ??= '1000';
+}
 
 const { default: app } = await import('../app.js');
 const { auth } = await import('../config/auth.js');
@@ -32,7 +47,8 @@ export async function startServer() {
 }
 
 /**
- * Signs a user in through Better Auth (there is no login route yet) and returns the Cookie header value.
+ * Signs a user in directly through Better Auth (bypassing POST /login and its rate limits) and returns
+ * the Cookie header value.
  * @param {string} email
  * @returns {Promise<string>}
  */

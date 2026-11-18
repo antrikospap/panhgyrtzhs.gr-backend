@@ -3,6 +3,7 @@ import { fromNodeHeaders } from 'better-auth/node';
 import { auth } from '../config/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { AuthRules, UserRole } from '../config/constants.js';
+import { readEmailTokenPayload } from '../utils/emailTokens.js';
 
 /**
  * Deletes a still-unverified account registered with this email, if there is one.
@@ -172,6 +173,22 @@ export async function purgeUnverifiedAccounts({ now = new Date(), maxAgeMs = Aut
 }
 
 /**
+ * Deletes auth records that can never be used again: expired rows of the verification table
+ * (password-reset tokens; email-verification and email-change links are signed tokens that are not
+ * stored) and expired sessions. Better Auth only deletes them when someone presents them, so without
+ * this they pile up in memory. Run periodically by server.js.
+ * @param {{now?: Date}} [options]
+ * @returns {Promise<{verifications: number, sessions: number}>} how many rows were deleted
+ */
+export async function purgeExpiredAuthRecords({ now = new Date() } = {}) {
+  const context = await auth.$context;
+  const expired = [{ field: 'expiresAt', operator: 'lt', value: now }];
+  const verifications = await context.adapter.deleteMany({ model: 'verification', where: expired });
+  const sessions = await context.adapter.deleteMany({ model: 'session', where: expired });
+  return { verifications, sessions };
+}
+
+/**
  * Logs the current session out: deletes it on the server and returns the cookie headers that
  * clear the session cookie in the browser. Safe to call without a session (still clears the cookie).
  * @param {import('http').IncomingHttpHeaders} [headers] - incoming request headers (session cookie)
@@ -200,15 +217,39 @@ const INVALID_VERIFICATION_CODES = new Set(['INVALID_TOKEN', 'TOKEN_EXPIRED', 'U
  * @throws {APIError} e.g. USERNAME_IS_ALREADY_TAKEN, INVALID_USERNAME, PASSWORD_TOO_SHORT (mapped by errorHandler)
  */
 export async function signUp({ username, email, password }, headers = {}) {
+  const { email: normalizedEmail } = await registerAccount({ username, email, password }, headers);
+  return { username, email: normalizedEmail, emailVerified: false };
+}
+
+/**
+ * Creates an account through Better Auth (the shared core of user and provider sign-up): replaces a
+ * still-unverified account with the same email (discardUnverifiedAccount), creates the account with
+ * role USER and sends the verification email.
+ *
+ * For an email that is already registered, Better Auth answers with a SYNTHETIC user that is never
+ * stored (and emails the real owner instead), so callers can give the exact same response. This
+ * function tells the two apart for the caller: `userId` is null when no account was created.
+ * Never expose `userId` to the client.
+ *
+ * @param {{username: string, name?: string, email: string, password: string}} data - validated;
+ *   `name` defaults to the username
+ * @param {import('http').IncomingHttpHeaders} [headers]
+ * @returns {Promise<{email: string, userId: number|null}>} the normalized email, and the new
+ *   account's id (null when the email was already registered)
+ * @throws {APIError} e.g. USERNAME_IS_ALREADY_TAKEN (mapped by errorHandler)
+ */
+export async function registerAccount({ username, name = username, email, password }, headers = {}) {
   const normalizedEmail = email.trim().toLowerCase();
 
   await discardUnverifiedAccount(normalizedEmail);
-  await auth.api.signUpEmail({
-    body: { name: username, username, email: normalizedEmail, password },
+  const result = await auth.api.signUpEmail({
+    body: { name, username, email: normalizedEmail, password },
     headers: fromNodeHeaders(headers),
   });
 
-  return { username, email: normalizedEmail, emailVerified: false };
+  const context = await auth.$context;
+  const stored = await context.internalAdapter.findUserById(String(result.user.id));
+  return { email: normalizedEmail, userId: stored ? Number(stored.id) : null };
 }
 
 /**
@@ -239,6 +280,7 @@ export async function resendVerificationEmail(email, headers = {}) {
  * Verifies a user's email address using the token from the verification link.
  * Verifying an already-verified email succeeds again (idempotent).
  * Does not sign the user in; login is a separate step.
+ * Email-change tokens are refused here: they belong to GET /email-change (services/accountService.js).
  *
  * @param {string} token - token from GET /usersignup?token=...
  * @param {import('http').IncomingHttpHeaders} [headers]
@@ -246,6 +288,10 @@ export async function resendVerificationEmail(email, headers = {}) {
  * @throws {AppError} 400 INVALID_TOKEN / TOKEN_EXPIRED when the link is invalid or expired
  */
 export async function verifyEmail(token, headers = {}) {
+  // Any token that changes an email (it names an `updateTo` address) is refused, whatever its type.
+  if (readEmailTokenPayload(token)?.updateTo !== undefined) {
+    throw new AppError('The verification link is invalid or has expired.', 400, 'INVALID_TOKEN');
+  }
   try {
     await auth.api.verifyEmail({ query: { token }, headers: fromNodeHeaders(headers) });
   } catch (error) {

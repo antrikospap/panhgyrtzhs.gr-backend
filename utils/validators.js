@@ -1,4 +1,4 @@
-import { AuthRules } from '../config/constants.js';
+import { AuthRules, ProviderRegistrationRules } from '../config/constants.js';
 
 /**
  * Checks whether a value is a non-empty string.
@@ -111,4 +111,32 @@ export function isValidPassword(value) {
     value.length >= AuthRules.PASSWORD_MIN_LENGTH &&
     value.length <= AuthRules.PASSWORD_MAX_LENGTH
   );
+}
+
+/**
+ * Checks whether a value is an absolute https:// URL of at most URL_MAX_LENGTH characters
+ * (e.g. a link to an uploaded document). Other schemes (http:, javascript:, data:...) are refused.
+ * @param {*} value
+ * @returns {boolean}
+ */
+export function isHttpsUrl(value) {
+  if (typeof value !== 'string' || value.length > ProviderRegistrationRules.URL_MAX_LENGTH) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks whether a value looks like a phone number: 7-20 characters of digits, spaces, "+", "-",
+ * "(" and ")", with at least 7 digits.
+ * @param {*} value
+ * @returns {boolean}
+ */
+export function isPhone(value) {
+  if (typeof value !== 'string') return false;
+  const phone = value.trim();
+  return /^[0-9+\-() ]{7,20}$/.test(phone) && (phone.match(/\d/g) ?? []).length >= 7;
 }
