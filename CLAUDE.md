@@ -1,16 +1,14 @@
 # panhgyrtzhs.gr-backend
 
-All work in this repo follows the `express-nodejs-expert` skill
-([.claude/skills/express-nodejs-expert/SKILL.md](.claude/skills/express-nodejs-expert/SKILL.md)).
-Load it before adding routes or middleware, handling errors, writing tests or touching config.
+Rules every change in this repo follows (routes, middleware, error handling, tests, config).
 
-## Adapting the skill to this codebase
+## Conventions
 - The project is **ESM** (`"type": "module"`). Write `import`/`export`, not `require`. Relative imports need the `.js` extension.
 - Layering: `routes/` -> `controllers/` -> `services/`. Shared middleware goes in `middleware/`, helpers go in `utils/`.
 - Errors: throw or `next()` the existing `AppError(message, statusCode, code)` from `middleware/errorHandler.js`. Don't create a second error class.
 - Responses: always use `successResponse` / `errorResponse` from `utils/responses.js` (`{ success, data, error, message }`).
 - Async handlers must forward errors to `next`. Use an asyncHandler wrapper and don't leave a rejection unhandled.
-- Middleware order follows the skill: security -> logging -> body parsing -> CORS -> routes -> 404 -> errorHandler.
+- Middleware order: security -> logging -> body parsing -> CORS -> routes -> 404 -> errorHandler.
 - Security, compression and rate limiting live in `middleware/security.js`. Every API route sits behind `apiLimiter`. Each auth action also has its OWN limiter (never share one counter across actions): `loginLimiter` + `loginAccountLimiter` (failed logins per IP and per account), `signupLimiter`, `emailRequestLimiter` + `emailRecipientLimiter` (per IP and per target email, on every route that sends an email) and `tokenLimiter` (link checks, reset confirm and the email-change link), and on account changes `passwordCheckLimiter` (wrong current passwords per user, counts only 403) + `emailChangeLimiter` (accepted email changes per user). Per-account/per-recipient limiters read `req.body`, so place them after `validate(...)`. `/logout` has no auth limiter on purpose. A new auth route needs a limiter of its own kind.
 - Auth uses Better Auth (`config/auth.js`), backed by the in-memory `data/authStore.js` (seeded from `users.js` + `users_cred.js`). Better Auth's HTTP handler is deliberately **not** mounted. Every auth endpoint is a normal route -> controller -> service that calls `auth.api.*`. Passwords always go through `utils/password.js` (Argon2id). Credential limits live in `AuthRules` (`config/constants.js`).
 - Protect routes with `requireAuth` and then `requireRole(UserRole.X)` from `middleware/auth.js`, placed before `validate(...)` and the controller. `requireAuth` sets `req.user` (`{ id, username, email, role }`, numeric `id`) and rejects banned accounts.
@@ -37,4 +35,4 @@ Load it before adding routes or middleware, handling errors, writing tests or to
 - `BETTER_AUTH_SECRET` is required everywhere except `NODE_ENV=test` (`config/auth.js` refuses to start without a strong one).
 - Tests use Node's built-in runner (`npm test`, files in `tests/*.test.js`) with fetch against `app.listen(0)`.
 - Keep `docs/swagger.json` in sync whenever endpoints change.
-- Before adding a dependency the skill recommends (helmet, express-rate-limit, compression, jest/supertest, etc.), say so. Don't add it silently.
+- Before adding a new dependency, say so. Don't add it silently.
