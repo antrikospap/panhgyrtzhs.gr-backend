@@ -1,0 +1,48 @@
+name: CI/CD
+
+# Tests run on every pull request and every push to main.
+# Deployment to Render happens ONLY from a push to main, and only after the tests pass.
+# Render's Auto-Deploy is turned off, so this workflow is the only way a deploy starts.
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    name: Test (coverage >= 80%)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests with a line-coverage gate
+        run: >
+          node --test --experimental-test-coverage
+          --test-coverage-exclude="tests/**"
+          --test-coverage-lines=80
+          "tests/**/*.test.js"
+
+  deploy:
+    name: Deploy to Render
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger the Render deploy hook
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK" ]; then
+            echo "RENDER_DEPLOY_HOOK secret is not set" >&2
+            exit 1
+          fi
+          curl --fail --silent --show-error -X POST "$RENDER_DEPLOY_HOOK"
