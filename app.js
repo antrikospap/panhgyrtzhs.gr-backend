@@ -56,6 +56,15 @@ app.use(corsMiddleware);
 // CSRF protection: state-changing requests from pages that are not an allowed origin are refused.
 app.use(originCheck);
 
+app.use(
+  '/images/events',
+  (req, res, next) => {
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+    next();
+  },
+  express.static(path.join(__dirname, 'public', 'images', 'events'), { maxAge: '1d' }),
+);
+
 if (process.env.NODE_ENV !== 'production') {
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 }

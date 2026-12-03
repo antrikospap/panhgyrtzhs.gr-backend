@@ -1,6 +1,15 @@
 import { AuthRules, ProviderRegistrationRules } from '../config/constants.js';
 
 /**
+ * Checks whether a value is a safe local event image path under /images/events/ (no traversal).
+ * @param {*} value
+ * @returns {boolean}
+ */
+export function isLocalEventImagePath(value) {
+  return typeof value === 'string' && !value.includes('..') && /^\/images\/events\/[a-zA-Z0-9._-]+$/.test(value);
+}
+
+/**
  * Checks whether a value is a non-empty string.
  * @param {*} value
  * @returns {boolean}

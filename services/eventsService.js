@@ -12,6 +12,7 @@ import { createIdSequence } from '../utils/ids.js';
 const nextEventId = createIdSequence(events, 'eventID');
 import {
   isHttpsUrl,
+  isLocalEventImagePath,
   isNonNegativeNumber,
   isTextUpTo,
   isTimeOfDay,
@@ -52,7 +53,10 @@ const EVENT_INPUT_RULES = Object.freeze({
   eventTitle: [isTextUpTo(EventRules.TITLE_MAX_LENGTH), `eventTitle must be a text of at most ${EventRules.TITLE_MAX_LENGTH} characters.`],
   date: [isValidDateString, 'date must be a real calendar date (YYYY-MM-DD).'],
   time: [isTimeOfDay, 'time must be a 24-hour time HH:MM (e.g. 21:30).'],
-  imgEvent: [isHttpsUrl, 'imgEvent must be an https:// link to the event image.'],
+  imgEvent: [
+    (value) => isHttpsUrl(value) || isLocalEventImagePath(value),
+    'imgEvent must be an https:// link or a local /images/events/<filename> path.',
+  ],
   location: [isTextUpTo(EventRules.LOCATION_MAX_LENGTH), `location must be a text of at most ${EventRules.LOCATION_MAX_LENGTH} characters.`],
   region: [isTextUpTo(EventRules.REGION_MAX_LENGTH), `region must be a text of at most ${EventRules.REGION_MAX_LENGTH} characters.`],
   price: [isNonNegativeNumber, 'price must be a number of 0 or more.'],
