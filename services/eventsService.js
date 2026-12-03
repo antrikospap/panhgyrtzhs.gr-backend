@@ -74,10 +74,10 @@ const EVENT_INPUT_RULES = Object.freeze({
  *   - update: only the fields sent are checked, so null or "" can never blank out a field;
  *   - non-admins cannot set a date in the past.
  * @param {Object} fields - picked fields
- * @param {{requireAll: boolean, isAdmin: boolean}} options
+ * @param {{requireAll: boolean, isAdmin: boolean, existing?: Object}} options
  * @throws {AppError} 400 VALIDATION_ERROR
  */
-function assertValidEventInput(fields, { requireAll, isAdmin }) {
+function assertValidEventInput(fields, { requireAll, isAdmin, existing }) {
   const invalid = (message) => new AppError(message, 400, 'VALIDATION_ERROR');
 
   if (requireAll) {
@@ -87,8 +87,12 @@ function assertValidEventInput(fields, { requireAll, isAdmin }) {
   for (const [field, [check, message]] of Object.entries(EVENT_INPUT_RULES)) {
     if (field in fields && !check(fields[field])) throw invalid(message);
   }
-  if ('date' in fields && !isAdmin && fields.date < todayInGreece()) {
-    throw invalid('date cannot be in the past.');
+  if (!isAdmin && ('date' in fields || 'time' in fields)) {
+    const date = fields.date ?? existing?.date;
+    const time = fields.time ?? existing?.time ?? '00:00';
+    if (date && eventStartsAt(date, time).getTime() <= Date.now()) {
+      throw invalid('Event date and time cannot be in the past.');
+    }
   }
 }
 
@@ -244,25 +248,38 @@ export function getVisibleEventById(eventId, viewer) {
  * @returns {Array<Object>}
  */
 export function getBestEvents(limit = 5) {
+  const now = Date.now();
   const todayStr = todayInGreece();
   const [y, m, d] = todayStr.split('-').map(Number);
   const weekAgoStr = new Date(Date.UTC(y, m - 1, d - 7)).toISOString().slice(0, 10);
 
   return events
-    .filter((event) => event.status === ApprovalStatus.APPROVED && event.date >= weekAgoStr && event.date <= todayStr)
+    .filter(
+      (event) =>
+        event.status === ApprovalStatus.APPROVED &&
+        event.rating > 0 &&
+        event.date >= weekAgoStr &&
+        event.date <= todayStr &&
+        eventStartsAt(event.date, event.time).getTime() <= now,
+    )
     .sort((a, b) => b.rating - a.rating)
     .slice(0, limit);
 }
 
 /**
- * Returns generic recommended events: upcoming APPROVED events, soonest first.
+ * Returns generic recommended events: upcoming APPROVED events with seats available, soonest first.
  * @param {number} [limit=5]
  * @returns {Array<Object>}
  */
 export function getRecommendedEvents(limit = 5) {
-  const today = todayInGreece();
+  const now = Date.now();
   return events
-    .filter((event) => event.status === ApprovalStatus.APPROVED && event.date >= today)
+    .filter(
+      (event) =>
+        event.status === ApprovalStatus.APPROVED &&
+        event.ticketsSold < event.capacity &&
+        eventStartsAt(event.date, event.time).getTime() > now,
+    )
     .sort((a, b) => (a.date === b.date ? a.eventID - b.eventID : a.date < b.date ? -1 : 1))
     .slice(0, limit);
 }
@@ -357,14 +374,20 @@ export function createEvent(providerId, eventData, actor) {
     throw new AppError(`providerId ${fields.providerId ?? providerId} is not a provider account.`, 400, 'VALIDATION_ERROR');
   }
 
+  const nextStatus = fields.status ?? ApprovalStatus.PENDING;
+  const nextSold = fields.ticketsSold ?? 0;
+  if (nextStatus !== ApprovalStatus.APPROVED && nextSold > 0) {
+    throw new AppError('Non-approved events cannot have sold tickets.', 400, 'VALIDATION_ERROR');
+  }
+
   const newEvent = {
     ...fields,
     eventID: nextEventId(),
     providerId: owner.id,
     provider: fields.provider ?? owner.organization ?? owner.username,
-    ticketsSold: fields.ticketsSold ?? 0,
+    ticketsSold: nextSold,
     rating: fields.rating ?? 0,
-    status: fields.status ?? ApprovalStatus.PENDING,
+    status: nextStatus,
   };
   events.push(newEvent);
   return newEvent;
@@ -401,10 +424,14 @@ export function updateEvent(eventId, eventData, actor) {
       'EVENT_NOT_EDITABLE',
     );
   }
-  assertValidEventInput(fields, { requireAll: false, isAdmin });
+  assertValidEventInput(fields, { requireAll: false, isAdmin, existing: event });
   const soldAfterUpdate = fields.ticketsSold ?? event.ticketsSold;
   if (isAdmin && 'status' in fields) {
     assertCanLeaveApproved(event, fields.status, soldAfterUpdate);
+  }
+  const statusAfterUpdate = isAdmin ? (fields.status ?? event.status) : ApprovalStatus.PENDING;
+  if (statusAfterUpdate !== ApprovalStatus.APPROVED && soldAfterUpdate > 0) {
+    throw new AppError('Non-approved events cannot have sold tickets.', 400, 'VALIDATION_ERROR');
   }
   if ('capacity' in fields && fields.capacity < soldAfterUpdate) {
     throw new AppError(`capacity cannot be lower than the ${soldAfterUpdate} tickets already sold.`, 400, 'VALIDATION_ERROR');

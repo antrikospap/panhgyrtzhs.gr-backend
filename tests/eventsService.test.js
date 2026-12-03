@@ -11,6 +11,7 @@ process.env.NODE_ENV = 'test';
 
 const service = await import('../services/eventsService.js');
 const { events } = await import('../data/events.js');
+const { todayInGreece } = await import('../utils/helpers.js');
 
 const PROVIDER = { id: 5, role: 'PROVIDER' };
 const USER = { id: 2, role: 'USER' };
@@ -191,5 +192,79 @@ describe('updateEvent', () => {
     assertAppError(() => service.updateEvent(sold.eventID, { status: 'REJECTED' }, ADMIN), 409, 'EVENT_HAS_SALES');
     assertAppError(() => service.updateEvent(sold.eventID, { status: 'PENDING' }, ADMIN), 409, 'EVENT_HAS_SALES');
     assert.equal(sold.status, 'APPROVED');
+  });
+
+  it('refuses (400 VALIDATION_ERROR) creating or updating a non-APPROVED event with ticketsSold > 0', () => {
+    assertAppError(() => service.createEvent(5, { ...validInput(), status: 'PENDING', ticketsSold: 3 }, ADMIN), 400, 'VALIDATION_ERROR');
+    assertAppError(() => service.createEvent(5, { ...validInput(), status: 'REJECTED', ticketsSold: 1 }, ADMIN), 400, 'VALIDATION_ERROR');
+    const pending = service.createEvent(5, validInput(), PROVIDER);
+    assertAppError(() => service.updateEvent(pending.eventID, { ticketsSold: 2 }, ADMIN), 400, 'VALIDATION_ERROR');
+    assertAppError(() => service.updateEvent(108, { ticketsSold: 2 }, ADMIN), 400, 'VALIDATION_ERROR');
+  });
+});
+
+describe('getRecommendedEvents & getBestEvents', () => {
+  it('getRecommendedEvents excludes same-day started events and sold-out events', () => {
+    const todayStr = todayInGreece();
+    const startedToday = service.createEvent(
+      5,
+      { ...validInput(), date: todayStr, time: '00:00', status: 'APPROVED' },
+      ADMIN,
+    );
+    const soldOut = service.createEvent(
+      5,
+      { ...validInput(), date: '2099-09-01', capacity: 10, ticketsSold: 10, status: 'APPROVED' },
+      ADMIN,
+    );
+    const available = service.createEvent(
+      5,
+      { ...validInput(), date: '2099-09-02', capacity: 10, ticketsSold: 5, status: 'APPROVED' },
+      ADMIN,
+    );
+
+    const ids = service.getRecommendedEvents(events.length).map((e) => e.eventID);
+    assert.ok(!ids.includes(startedToday.eventID), 'started today excluded');
+    assert.ok(!ids.includes(soldOut.eventID), 'sold-out excluded');
+    assert.ok(ids.includes(available.eventID), 'future available included');
+  });
+
+  it('getBestEvents excludes unrated events and upcoming same-day events', () => {
+    const todayStr = todayInGreece();
+    const [y, m, d] = todayStr.split('-').map(Number);
+    const yesterdayStr = new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+
+    const unrated = service.createEvent(
+      5,
+      { ...validInput(), date: yesterdayStr, time: '12:00', status: 'APPROVED', rating: 0 },
+      ADMIN,
+    );
+    const laterToday = service.createEvent(
+      5,
+      { ...validInput(), date: todayStr, time: '23:59', status: 'APPROVED', rating: 5 },
+      ADMIN,
+    );
+    const ratedPast = service.createEvent(
+      5,
+      { ...validInput(), date: yesterdayStr, time: '12:00', status: 'APPROVED', rating: 4.8 },
+      ADMIN,
+    );
+
+    const ids = service.getBestEvents(events.length).map((e) => e.eventID);
+    assert.ok(!ids.includes(unrated.eventID), 'unrated excluded');
+    assert.ok(!ids.includes(laterToday.eventID), 'upcoming today excluded');
+    assert.ok(ids.includes(ratedPast.eventID), 'rated past event within week included');
+  });
+});
+
+describe('past start time check for non-admins', () => {
+  it('refuses a provider creating or updating an event to an earlier time today (400 VALIDATION_ERROR)', () => {
+    const todayStr = todayInGreece();
+    assertAppError(() => service.createEvent(5, { ...validInput(), date: todayStr, time: '00:00' }, PROVIDER), 400, 'VALIDATION_ERROR');
+
+    const pending = service.createEvent(5, { ...validInput(), date: '2099-10-01', time: '20:00' }, PROVIDER);
+    assertAppError(() => service.updateEvent(pending.eventID, { date: todayStr, time: '00:00' }, PROVIDER), 400, 'VALIDATION_ERROR');
+
+    const byAdmin = service.createEvent(5, { ...validInput(), date: todayStr, time: '00:00' }, ADMIN);
+    assert.equal(byAdmin.date, todayStr);
   });
 });

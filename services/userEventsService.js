@@ -179,6 +179,11 @@ export function reserveEvent(userId, eventId, numberOfTickets) {
     expiresAt: reservationExpiry(event, now),
   };
   reservations.push(reservation);
+  if (event.price === 0) {
+    const existingInterest = interests.find(belongsToUser);
+    if (existingInterest) existingInterest.interested = true;
+    else interests.push({ userId, eventId, interested: true });
+  }
   return reservation;
 }
 
@@ -213,7 +218,9 @@ export function ratePastEvent(userId, eventId, rating) {
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
     throw invalid('rating must be an integer between 1 and 5.');
   }
-  if (event.date >= today()) throw invalid('Only past events can be rated.');
+  if (eventStartsAt(event.date, event.time).getTime() > Date.now()) {
+    throw invalid('Only past events can be rated.');
+  }
 
   // An unpaid reservation lapses by the time the event starts, so it never counts here: attending
   // means having paid (or, for free events where price === 0, having declared interest).
@@ -242,7 +249,7 @@ export function getUserRecommendedEvents(userId) {
   const preferredCategories = new Set(myEvents.map((event) => event.category));
 
   return getRecommendedEvents(events.length)
-    .filter((event) => event.date >= today() && !savedIds.has(event.eventID))
+    .filter((event) => !savedIds.has(event.eventID))
     .sort((a, b) => Number(preferredCategories.has(b.category)) - Number(preferredCategories.has(a.category)))
     .slice(0, 5);
 }

@@ -154,6 +154,41 @@ describe('reservation expiry', () => {
       assert.throws(call, (error) => error.statusCode === 400 && error.code === 'VALIDATION_ERROR');
     }
   });
+
+  it('reserving a free event also records interest so it stays in my-events and can be rated after lapsing', () => {
+    const free = eventStartingIn(24 * 30);
+    free.price = 0;
+    const reservation = service.reserveEvent(2, free.eventID, 2);
+
+    assert.ok(interests.some((entry) => entry.userId === 2 && entry.eventId === free.eventID && entry.interested));
+
+    reservation.expiresAt = new Date(Date.now() - 60_000).toISOString();
+    const mine = service.getMyEvents(2).find((e) => e.eventID === free.eventID);
+    assert.equal(mine?.myEventStatus, 'INTERESTED');
+
+    free.date = '2000-01-01';
+    const rated = service.ratePastEvent(2, free.eventID, 5);
+    assert.equal(rated.averageRating, 5);
+  });
+
+  it('allows rating an event that already started earlier today while still rejecting future events', () => {
+    const [todayDate] = athens.format(new Date()).split(' ');
+    const startedToday = eventStartingIn(-1);
+    startedToday.price = 0;
+    startedToday.date = todayDate;
+    startedToday.time = '00:00';
+    interests.push({ userId: 2, eventId: startedToday.eventID, interested: true });
+    const rated = service.ratePastEvent(2, startedToday.eventID, 4);
+    assert.equal(rated.averageRating, 4);
+
+    const upcoming = eventStartingIn(24);
+    upcoming.price = 0;
+    interests.push({ userId: 2, eventId: upcoming.eventID, interested: true });
+    assert.throws(
+      () => service.ratePastEvent(2, upcoming.eventID, 4),
+      (error) => error.statusCode === 400 && error.code === 'VALIDATION_ERROR',
+    );
+  });
 });
 
 describe('purgeExpiredReservations', () => {

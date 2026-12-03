@@ -26,6 +26,7 @@ const nextRequestId = createIdSequence(eventDeletionRequests);
  */
 
 const isAdmin = (actor) => actor?.role === UserRole.ADMIN;
+const hasEventSales = (event) => event.ticketsSold > 0 || payments.some((p) => p.eventId === event.eventID);
 
 /**
  * Returns the event if it exists and belongs to the provider, otherwise throws 404.
@@ -130,7 +131,7 @@ function toReviewView(request) {
 export function requestEventDeletion(providerId, eventId, reason) {
   const event = findOwnedEvent(providerId, eventId);
 
-  if (event.status !== ApprovalStatus.APPROVED) {
+  if (event.status !== ApprovalStatus.APPROVED && !hasEventSales(event)) {
     throw new AppError(
       `This event is ${event.status} and not published, so it can be deleted directly without a request.`,
       409,
@@ -243,8 +244,7 @@ export function deleteProviderEvent(providerId, eventId, actor) {
   const event = findOwnedEvent(providerId, eventId);
 
   if (!isAdmin(actor)) {
-    const hasSales = event.ticketsSold > 0 || payments.some((p) => p.eventId === eventId);
-    if (event.status === ApprovalStatus.APPROVED || hasSales) {
+    if (event.status === ApprovalStatus.APPROVED || hasEventSales(event)) {
       throw new AppError(
         event.status === ApprovalStatus.APPROVED
           ? 'This event is published. Submit a deletion request for an administrator to review instead.'

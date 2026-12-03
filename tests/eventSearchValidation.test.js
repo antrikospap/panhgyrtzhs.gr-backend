@@ -70,7 +70,7 @@ describe('isNonNegativeAmountString', () => {
 });
 
 describe('GET /events validation', () => {
-  const valid = { location: 'Θεσσαλονίκη', date: '2026-07-15' };
+  const valid = { location: 'Θεσσαλονίκη', date: '2027-07-15' };
 
   it('still finds events with valid filters', async () => {
     const res = await search({ ...valid, category: 'MUSIC', maxPrice: '25' });
@@ -166,7 +166,7 @@ describe('GET /events validation', () => {
   });
 
   it('trims the location before searching', async () => {
-    const body = await (await search({ location: '  Θεσσαλονίκη  ', date: '2026-07-15' })).json();
+    const body = await (await search({ location: '  Θεσσαλονίκη  ', date: '2027-07-15' })).json();
     assert.deepEqual(body.data.map((e) => e.eventID), [101]);
   });
 });

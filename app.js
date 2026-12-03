@@ -58,11 +58,14 @@ app.use(originCheck);
 
 app.use(
   '/images/events',
-  (req, res, next) => {
-    res.set('Cross-Origin-Resource-Policy', 'cross-origin');
-    next();
-  },
-  express.static(path.join(__dirname, 'public', 'images', 'events'), { maxAge: '1d' }),
+  apiLimiter,
+  express.static(path.join(__dirname, 'public', 'images', 'events'), {
+    maxAge: '1d',
+    dotfiles: 'deny',
+    index: false,
+    redirect: false,
+    setHeaders: (res) => res.set('Cross-Origin-Resource-Policy', 'cross-origin'),
+  }),
 );
 
 if (process.env.NODE_ENV !== 'production') {
