@@ -143,27 +143,33 @@ export function requireSelfOrAdmin(paramName, { field = 'id' } = {}) {
 }
 
 /**
- * Owner-only middleware: allows the request only when the `:username` route parameter is the
- * authenticated user's own username (case-insensitive). Unlike requireSelfOrAdmin, admins are NOT
- * exempt. Use it for account self-service (password, email, username, deletion, sessions): those
- * Better Auth operations always act on the account of the CURRENT session, so letting an admin
- * through on someone else's URL would change the admin's own account instead.
+ * Owner-only middleware: allows the request only when the route parameter identifies the
+ * authenticated user's own account. Unlike requireSelfOrAdmin, admins are NOT exempt.
+ *   - field 'username' (default): `:username` must be the user's username (case-insensitive). Use it
+ *     for account self-service (password, email, username, deletion, sessions): those Better Auth
+ *     operations always act on the account of the CURRENT session, so letting an admin through on
+ *     someone else's URL would change the admin's own account instead.
+ *   - field 'id': the parameter must be the user's numeric id (e.g. `/users/:userid/my-events`).
  * Must be placed after `requireAuth`.
  *
  * Responds through the error handler with:
  *   401 UNAUTHORIZED - no authenticated user
  *   403 FORBIDDEN    - the URL belongs to another account (admins included)
  *
+ * @example router.all('/users/:username/sessions', requireAuth, requireSelf())
+ * @example router.all('/users/:userid(\\d+)/my-events', requireAuth, requireSelf('userid', { field: 'id' }))
  * @param {string} [paramName='username']
+ * @param {{field?: 'username'|'id'}} [options] - which req.user field the parameter holds
  * @returns {import('express').RequestHandler}
  */
-export function requireSelf(paramName = 'username') {
+export function requireSelf(paramName = 'username', { field = 'username' } = {}) {
   return (req, res, next) => {
     if (!req.user) {
       return next(new AppError('Authentication required.', 401, 'UNAUTHORIZED'));
     }
     const requested = String(req.params[paramName] ?? '').toLowerCase();
-    if (requested !== '' && requested === String(req.user.username ?? '').toLowerCase()) {
+    const own = String(req.user[field] ?? '').toLowerCase();
+    if (requested !== '' && requested === own) {
       return next();
     }
     return next(new AppError('You can only manage your own account.', 403, 'FORBIDDEN'));

@@ -33,7 +33,8 @@ export function validate(location, rules) {
 
     for (const [field, rule] of Object.entries(rules)) {
       const value = data[field];
-      const isMissing = value === undefined || value === null || value === '';
+      const isEmptyString = value === '';
+      const isMissing = value === undefined || value === null || (isEmptyString && (rule.required || location !== 'body'));
 
       if (isMissing) {
         if (rule.required) {

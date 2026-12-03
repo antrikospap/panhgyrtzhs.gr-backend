@@ -44,6 +44,7 @@ Set these environment variables on the API's Render web service (see `.env.examp
 | `BETTER_AUTH_URL` | the API's public https:// URL |
 | `TRUST_PROXY` | `1` (Render runs one proxy in front of the app) |
 | `TRUSTED_ORIGINS` | the frontend's https:// origin |
+| `FRONTEND_URL` | the frontend's public https:// URL (email links open its pages; required) |
 | `CROSS_SITE_COOKIES` | see below |
 | `EMAIL_TRANSPORT` + `SMTP_*` + `EMAIL_FROM` | a real SMTP provider |
 

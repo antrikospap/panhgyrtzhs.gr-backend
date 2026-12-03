@@ -56,7 +56,9 @@ app.use(corsMiddleware);
 // CSRF protection: state-changing requests from pages that are not an allowed origin are refused.
 app.use(originCheck);
 
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+if (process.env.NODE_ENV !== 'production') {
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+}
 
 app.use('/', apiLimiter, routes);
 

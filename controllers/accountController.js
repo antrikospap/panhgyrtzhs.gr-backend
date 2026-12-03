@@ -51,9 +51,9 @@ export const deleteAccount = asyncHandler(async (req, res) => {
   res.status(200).json(successResponse(null, 'Account deleted. You were logged out on every device.'));
 });
 
-/** GET /email-change?token=... — the approval link (current inbox) or the confirmation link (new inbox). */
+/** POST /email-change { token } — the approval step (current inbox) or the confirmation step (new inbox). */
 export const confirmEmailChange = asyncHandler(async (req, res) => {
-  const { step, newEmail, setCookies } = await accountService.confirmEmailChange(req.query.token, req.headers);
+  const { step, newEmail, setCookies } = await accountService.confirmEmailChange(req.body.token, req.headers);
   forwardCookies(res, setCookies);
   res.set('Cache-Control', 'no-store');
   const message =

@@ -217,6 +217,24 @@ export function sendExistingAccountNotice({ to }) {
 }
 
 /**
+ * Sent when someone signs up with an email that already has an account still waiting for email
+ * verification. The pending account is never replaced (that would let anyone cancel someone else's
+ * sign-up), and this email never carries a verification link: verifying would activate the pending
+ * account with whatever password its creator chose. The inbox owner either finishes their own
+ * sign-up, or claims the address with a password reset (sets their password, verifies the email
+ * and logs out every session). An abandoned pending account is deleted after 24 hours anyway.
+ * @param {{to: string}} data
+ * @returns {Promise<void>}
+ */
+export function sendPendingSignUpNotice({ to }) {
+  return deliver({
+    to,
+    subject: 'Pending sign-up with your email - panhgyrtzhs.gr',
+    text: 'Someone tried to create a panhgyrtzhs.gr account with your email address, but an account with this address is already waiting for its email to be verified, so nothing was changed.\n\nIf you started that sign-up yourself, open the verification email we sent you then, or ask for a new one with "Resend verification email".\n\nIf you do NOT remember creating it, do not verify it: use "Forgot password" instead. Choosing your own password makes the account yours, confirms this email address and logs out everyone else. If you do nothing, the unverified account is deleted automatically within 24 hours.',
+  });
+}
+
+/**
  * Step 1 of an email change: asks the CURRENT address to approve the change. Only after this
  * approval is a link sent to the new address, so a stolen session alone cannot move the account
  * to an inbox the attacker controls.

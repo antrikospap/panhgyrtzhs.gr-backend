@@ -1,9 +1,15 @@
 import { events } from '../data/events.js';
 import { ratings } from '../data/ratings.js';
 import { users } from '../data/users.js';
+import { reservations } from '../data/reservations.js';
+import { interests } from '../data/interests.js';
 import { ApprovalStatus, EventCategory, EventRules, UserRole } from '../config/constants.js';
 import { AppError } from '../middleware/errorHandler.js';
-import { getNextId, todayInGreece } from '../utils/helpers.js';
+import { eventStartsAt, todayInGreece } from '../utils/helpers.js';
+import { createIdSequence } from '../utils/ids.js';
+
+/** Event ids are never reused (see utils/ids.js): other records reference events by id. */
+const nextEventId = createIdSequence(events, 'eventID');
 import {
   isHttpsUrl,
   isNonNegativeNumber,
@@ -164,9 +170,15 @@ export function pickWritableEventFields(eventData, actor) {
  * @returns {Array<Object>}
  */
 export function getEvents({ location, date, category, maxPrice }) {
-  return events.filter((event) => {
+  const hasDate = Boolean(date);
+  const now = Date.now();
+  const matched = events.filter((event) => {
     if (event.status !== ApprovalStatus.APPROVED) return false;
-    if (event.date !== date) return false;
+    if (hasDate) {
+      if (event.date !== date) return false;
+    } else if (eventStartsAt(event.date, event.time).getTime() <= now) {
+      return false;
+    }
     const locationMatch =
       event.location.toLowerCase().includes(location.toLowerCase()) ||
       event.region.toLowerCase().includes(location.toLowerCase());
@@ -175,6 +187,12 @@ export function getEvents({ location, date, category, maxPrice }) {
     if (maxPrice !== undefined && event.price > maxPrice) return false;
     return true;
   });
+  if (!hasDate) {
+    matched.sort((a, b) =>
+      a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.time !== b.time ? (a.time < b.time ? -1 : 1) : a.eventID - b.eventID,
+    );
+  }
+  return matched;
 }
 
 /**
@@ -222,11 +240,9 @@ export function getVisibleEventById(eventId, viewer) {
  * @returns {Array<Object>}
  */
 export function getBestEvents(limit = 5) {
-  const today = new Date();
-  const weekAgo = new Date(today);
-  weekAgo.setDate(weekAgo.getDate() - 7);
-  const weekAgoStr = weekAgo.toISOString().slice(0, 10);
-  const todayStr = today.toISOString().slice(0, 10);
+  const todayStr = todayInGreece();
+  const [y, m, d] = todayStr.split('-').map(Number);
+  const weekAgoStr = new Date(Date.UTC(y, m - 1, d - 7)).toISOString().slice(0, 10);
 
   return events
     .filter((event) => event.status === ApprovalStatus.APPROVED && event.date >= weekAgoStr && event.date <= todayStr)
@@ -240,11 +256,23 @@ export function getBestEvents(limit = 5) {
  * @returns {Array<Object>}
  */
 export function getRecommendedEvents(limit = 5) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayInGreece();
   return events
     .filter((event) => event.status === ApprovalStatus.APPROVED && event.date >= today)
-    .sort((a, b) => (a.date < b.date ? -1 : 1))
+    .sort((a, b) => (a.date === b.date ? a.eventID - b.eventID : a.date < b.date ? -1 : 1))
     .slice(0, limit);
+}
+
+/**
+ * Returns every event of one provider in every status (PENDING, APPROVED, REJECTED), soonest first.
+ * Only for the provider itself or an admin (the route enforces it): unpublished events are private.
+ * @param {number} providerId
+ * @returns {Array<Object>}
+ */
+export function getProviderEvents(providerId) {
+  return events
+    .filter((event) => event.providerId === providerId)
+    .sort((a, b) => (a.date === b.date ? a.eventID - b.eventID : a.date < b.date ? -1 : 1));
 }
 
 /**
@@ -256,17 +284,50 @@ export function getPendingEvents() {
 }
 
 /**
+ * Returns an event owned by the given provider, or throws 404.
+ * @param {number} providerId
+ * @param {number} eventId
+ * @returns {Object}
+ * @throws {AppError} 404 NOT_FOUND
+ */
+export function getProviderEventById(providerId, eventId) {
+  const event = events.find((e) => e.eventID === eventId && e.providerId === providerId);
+  if (!event) {
+    throw new AppError('Event not found or unauthorized', 404, 'NOT_FOUND');
+  }
+  return event;
+}
+
+/**
+ * Prevents moving a published event away from APPROVED once tickets have been sold.
+ * @param {Object} event
+ * @param {string} nextStatus
+ * @param {number} [ticketsSold]
+ * @throws {AppError} 409 EVENT_HAS_SALES
+ */
+function assertCanLeaveApproved(event, nextStatus, ticketsSold = event.ticketsSold) {
+  if (event.status === ApprovalStatus.APPROVED && nextStatus !== ApprovalStatus.APPROVED && ticketsSold > 0) {
+    throw new AppError(
+      'Cannot change the status of a published event that already has ticket sales.',
+      409,
+      'EVENT_HAS_SALES',
+    );
+  }
+}
+
+/**
  * Approves or rejects an event (admin moderation).
  * @param {number} eventId
  * @param {string} status - must be ApprovalStatus.APPROVED or ApprovalStatus.REJECTED
  * @returns {Object} the updated event
- * @throws {AppError} if the event doesn't exist or the status is invalid
+ * @throws {AppError} if the event doesn't exist, the status is invalid, or an approved event with sales is rejected
  */
 export function setEventStatus(eventId, status) {
   if (status !== ApprovalStatus.APPROVED && status !== ApprovalStatus.REJECTED) {
     throw new AppError('Status must be APPROVED or REJECTED.', 400, 'VALIDATION_ERROR');
   }
   const event = getEventById(eventId);
+  assertCanLeaveApproved(event, status);
   event.status = status;
   return event;
 }
@@ -294,7 +355,7 @@ export function createEvent(providerId, eventData, actor) {
 
   const newEvent = {
     ...fields,
-    eventID: getNextId(events, 'eventID'),
+    eventID: nextEventId(),
     providerId: owner.id,
     provider: fields.provider ?? owner.organization ?? owner.username,
     ticketsSold: fields.ticketsSold ?? 0,
@@ -338,6 +399,9 @@ export function updateEvent(eventId, eventData, actor) {
   }
   assertValidEventInput(fields, { requireAll: false, isAdmin });
   const soldAfterUpdate = fields.ticketsSold ?? event.ticketsSold;
+  if (isAdmin && 'status' in fields) {
+    assertCanLeaveApproved(event, fields.status, soldAfterUpdate);
+  }
   if ('capacity' in fields && fields.capacity < soldAfterUpdate) {
     throw new AppError(`capacity cannot be lower than the ${soldAfterUpdate} tickets already sold.`, 400, 'VALIDATION_ERROR');
   }
@@ -352,7 +416,24 @@ export function updateEvent(eventId, eventData, actor) {
 }
 
 /**
- * Deletes an event.
+ * Removes, in place, every item of a collection that belongs to an event.
+ * @param {Array<{eventId: number}>} collection
+ * @param {number} eventId
+ */
+function removeEventRows(collection, eventId) {
+  for (let i = collection.length - 1; i >= 0; i--) {
+    if (collection[i].eventId === eventId) collection.splice(i, 1);
+  }
+}
+
+/**
+ * Deletes an event, together with the records that mean nothing without it:
+ *   - its reservations are released (they only held seats of this event);
+ *   - its interests are removed (they only fed "my events" and recommendations).
+ * Payments and ratings are KEPT as history (money changed hands; ratings are past feedback), and
+ * the deletion request keeps a snapshot of the event. Event ids are never reused, so these kept
+ * records can never attach to a later event. Every delete path (provider, admin, approved deletion
+ * request) goes through this function.
  * @param {number} eventId
  * @throws {AppError} if the event doesn't exist
  */
@@ -362,6 +443,8 @@ export function deleteEvent(eventId) {
     throw new AppError(`Event ${eventId} not found.`, 404, 'NOT_FOUND');
   }
   events.splice(index, 1);
+  removeEventRows(reservations, eventId);
+  removeEventRows(interests, eventId);
 }
 
 /**

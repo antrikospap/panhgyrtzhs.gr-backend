@@ -74,10 +74,21 @@ describe('DELETE /providers/:providerid/events/:eventid', () => {
     assert.equal(eventById(107), undefined);
   });
 
-  it('lets a provider delete their own REJECTED event directly', async () => {
-    const res = await api('/providers/9/events/108', { method: 'DELETE', cookie: provider9 });
+  it('lets a provider delete their own REJECTED event directly (when it has no sales)', async () => {
+    const rejectedNoSales = { ...eventById(108), eventID: 9602, ticketsSold: 0 };
+    events.push(rejectedNoSales);
+    const res = await api('/providers/9/events/9602', { method: 'DELETE', cookie: provider9 });
     assert.equal(res.status, 200);
-    assert.equal(eventById(108), undefined);
+    assert.equal(eventById(9602), undefined);
+  });
+
+  it('refuses direct delete by provider when a non-approved event has sold tickets (409)', async () => {
+    const soldPending = { ...eventById(106), eventID: 9601, status: 'PENDING', ticketsSold: 2 };
+    events.push(soldPending);
+    const res = await api('/providers/7/events/9601', { method: 'DELETE', cookie: provider7 });
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error, 'DELETION_REQUEST_REQUIRED');
+    assert.ok(eventById(9601), 'event with sales is not deleted');
   });
 });
 

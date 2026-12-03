@@ -1,71 +1,53 @@
-import { UserRole } from '../config/constants.js';
-import { users } from '../data/users.js';
-import { AppError } from '../middleware/errorHandler.js';
+import { asyncHandler } from '../utils/helpers.js';
 import { successResponse } from '../utils/responses.js';
 import * as service from '../services/userEventsService.js';
 
-function parseId(value) {
-  const id = Number(value);
-  if (!/^\d+$/.test(String(value)) || !Number.isSafeInteger(id) || id < 1) {
-    throw new AppError('Expected a positive integer ID.', 400, 'VALIDATION_ERROR');
-  }
-  return id;
-}
+/**
+ * User events (my events, interest, reservations, payments, ratings, recommendations).
+ * Access is enforced by the router (routes/userEventsRoutes.js): an authenticated, non-banned USER
+ * acting on their own numeric id. Route params and bodies are validated there, so ids are converted
+ * with Number() here; the service still checks the business rules.
+ */
 
-export function requireEventOwner(req, res, next) {
-  const userId = parseId(req.params.userid);
-  // The shared auth middleware must populate req.user from the verified session.
-  if (req.user?.id == null) {
-    throw new AppError('Authentication required.', 401, 'UNAUTHORIZED');
-  }
-  if (String(req.user.id) !== String(userId)) {
-    throw new AppError('Access to another account is forbidden.', 403, 'FORBIDDEN');
-  }
+const userIdOf = (req) => Number(req.params.userid);
+const eventIdOf = (req) => Number(req.params.eventid);
 
-  const user = users.find((entry) => String(entry.id) === String(userId));
-  if (!user) throw new AppError('User not found.', 404, 'NOT_FOUND');
-  if (user.isBanned || user.role !== UserRole.USER) {
-    throw new AppError('This account cannot perform user event actions.', 403, 'FORBIDDEN');
-  }
+/** GET /users/{userid}/my-events */
+export const getMyEvents = asyncHandler(async (req, res) => {
+  res.status(200).json(successResponse(service.getMyEvents(userIdOf(req))));
+});
 
-  res.locals.userId = userId;
-  next();
-}
-
-export function getMyEvents(req, res) {
-  res.json(successResponse(service.getMyEvents(res.locals.userId)));
-}
-
-export function addMyEvent(req, res) {
-  const { eventId, status } = req.body ?? {};
-  const result = service.addMyEvent(res.locals.userId, parseId(eventId), status);
+/** POST /users/{userid}/my-events — { eventId, status } */
+export const addMyEvent = asyncHandler(async (req, res) => {
+  const result = service.addMyEvent(userIdOf(req), req.body.eventId, req.body.status);
   res.status(201).json(successResponse(result));
-}
+});
 
-export function declareInterest(req, res) {
-  const result = service.declareInterest(res.locals.userId, parseId(req.params.eventid), req.body?.interest);
-  res.json(successResponse(result));
-}
+/** PUT /users/{userid}/events/{eventid} — { interest } */
+export const declareInterest = asyncHandler(async (req, res) => {
+  const result = service.declareInterest(userIdOf(req), eventIdOf(req), req.body.interest);
+  res.status(200).json(successResponse(result));
+});
 
-export function reserveEvent(req, res) {
-  const result = service.reserveEvent(
-    res.locals.userId, parseId(req.params.eventid), req.body?.numberOfTickets,
-  );
+/** POST /users/{userid}/events/{eventid}/reservation — { numberOfTickets } */
+export const reserveEvent = asyncHandler(async (req, res) => {
+  const result = service.reserveEvent(userIdOf(req), eventIdOf(req), req.body.numberOfTickets);
   res.status(201).json(successResponse(result));
-}
+});
 
-export function prepayForEvent(req, res) {
-  const result = service.prepayForEvent(
-    res.locals.userId, parseId(req.params.eventid), req.body?.numberOfTickets, req.body?.paymentMethod,
-  );
+/** POST /users/{userid}/events/{eventid}/payment — { numberOfTickets, paymentMethod } */
+export const prepayForEvent = asyncHandler(async (req, res) => {
+  const result = service.prepayForEvent(userIdOf(req), eventIdOf(req), req.body.numberOfTickets, req.body.paymentMethod);
   res.status(201).json(successResponse(result));
-}
+});
 
-export function ratePastEvent(req, res) {
-  const result = service.ratePastEvent(res.locals.userId, parseId(req.params.eventid), req.body?.rating);
-  res.json(successResponse(result));
-}
+/** PUT /users/{userid}/past-events/{eventid} — { rating } */
+export const ratePastEvent = asyncHandler(async (req, res) => {
+  const result = service.ratePastEvent(userIdOf(req), eventIdOf(req), req.body.rating);
+  res.status(200).json(successResponse(result));
+});
 
-export function getUserRecommendedEvents(req, res) {
-  res.json(successResponse(service.getUserRecommendedEvents(res.locals.userId)));
-}
+/** GET /users/{userid}/recommendations/events */
+export const getUserRecommendedEvents = asyncHandler(async (req, res) => {
+  res.status(200).json(successResponse(service.getUserRecommendedEvents(userIdOf(req))));
+});

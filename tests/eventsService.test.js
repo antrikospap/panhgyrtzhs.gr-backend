@@ -184,4 +184,12 @@ describe('updateEvent', () => {
   it('returns 404 for a missing event', () => {
     assertAppError(() => service.updateEvent(99999, { eventTitle: 'x' }, ADMIN), 404, 'NOT_FOUND');
   });
+
+  it('refuses (409 EVENT_HAS_SALES) moving an APPROVED event with sold tickets to REJECTED or PENDING', () => {
+    const sold = service.createEvent(5, { ...validInput(), status: 'APPROVED', ticketsSold: 5 }, ADMIN);
+    assertAppError(() => service.setEventStatus(sold.eventID, 'REJECTED'), 409, 'EVENT_HAS_SALES');
+    assertAppError(() => service.updateEvent(sold.eventID, { status: 'REJECTED' }, ADMIN), 409, 'EVENT_HAS_SALES');
+    assertAppError(() => service.updateEvent(sold.eventID, { status: 'PENDING' }, ADMIN), 409, 'EVENT_HAS_SALES');
+    assert.equal(sold.status, 'APPROVED');
+  });
 });

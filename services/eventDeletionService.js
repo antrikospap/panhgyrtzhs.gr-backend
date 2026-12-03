@@ -8,8 +8,10 @@ import { interests } from '../data/interests.js';
 import { ratings } from '../data/ratings.js';
 import { ApprovalStatus, UserRole } from '../config/constants.js';
 import { AppError } from '../middleware/errorHandler.js';
-import { getNextId } from '../utils/helpers.js';
+import { createIdSequence } from '../utils/ids.js';
 import { deleteEvent } from './eventsService.js';
+
+const nextRequestId = createIdSequence(eventDeletionRequests);
 
 /**
  * Event deletion policy.
@@ -141,7 +143,7 @@ export function requestEventDeletion(providerId, eventId, reason) {
   }
 
   const request = {
-    id: getNextId(eventDeletionRequests),
+    id: nextRequestId(),
     eventId,
     providerId,
     reason: reason.trim(),
@@ -241,9 +243,12 @@ export function deleteProviderEvent(providerId, eventId, actor) {
   const event = findOwnedEvent(providerId, eventId);
 
   if (!isAdmin(actor)) {
-    if (event.status === ApprovalStatus.APPROVED) {
+    const hasSales = event.ticketsSold > 0 || payments.some((p) => p.eventId === eventId);
+    if (event.status === ApprovalStatus.APPROVED || hasSales) {
       throw new AppError(
-        'This event is published. Submit a deletion request for an administrator to review instead.',
+        event.status === ApprovalStatus.APPROVED
+          ? 'This event is published. Submit a deletion request for an administrator to review instead.'
+          : 'This event has ticket sales or payments. Submit a deletion request for an administrator to review instead.',
         409,
         'DELETION_REQUEST_REQUIRED',
       );

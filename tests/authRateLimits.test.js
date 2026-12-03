@@ -63,7 +63,7 @@ describe('auth rate limits', () => {
     );
 
     assert.equal((await login(userEmail, TEST_PASSWORD)).status, 303, 'login still works');
-    assert.equal((await call('/usersignup?token=bad', { method: 'GET' })).status, 400, 'links still work');
+    assert.equal((await call('/usersignup/verify', { body: { token: 'bad' } })).status, 400, 'links still work');
   });
 
   it('never limits logout with the auth limits', async () => {
@@ -108,7 +108,7 @@ describe('auth rate limits', () => {
     // One link check was already used by the first test.
     assert.equal((await call('/password-reset?token=bad', { method: 'GET' })).status, 400);
     assert.equal((await call('/password-reset/confirm', { body: { token: 'bad', newPassword: 'Str0ng-Passw0rd!' } })).status, 400);
-    await assertLimited(await call('/usersignup?token=bad', { method: 'GET' }), 'Too many attempts, please try again later.');
+    await assertLimited(await call('/usersignup/verify', { body: { token: 'bad' } }), 'Too many attempts, please try again later.');
   });
 
   it('limits failed password checks per logged-in user (account update and deletion share one counter)', async () => {
@@ -135,7 +135,7 @@ describe('auth rate limits', () => {
       assert.equal((await change({ new_email: 'eleni-more@example.gr', current_password: TEST_PASSWORD })).status, 429);
     }
     assert.equal(
-      (await change({ new_username: 'eleni_renamed' })).status,
+      (await change({ new_username: 'eleni_renamed', current_password: TEST_PASSWORD })).status,
       200,
       'other changes are not limited: the email 429s never count as wrong passwords',
     );

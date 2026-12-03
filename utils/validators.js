@@ -46,6 +46,27 @@ export function isNonNegativeNumber(value) {
 }
 
 /**
+ * Checks whether a value is a JSON number holding a positive safe integer (e.g. a body field
+ * `"eventId": 101`). Strings such as "101" are refused: request bodies are JSON, so ids are numbers.
+ * @param {*} value
+ * @returns {boolean}
+ */
+export function isPositiveInteger(value) {
+  return Number.isSafeInteger(value) && value >= 1;
+}
+
+/**
+ * Returns a validator accepting a JSON integer from `min` to `max` (both included),
+ * e.g. a rating of 1-5 or a number of tickets.
+ * @param {number} min
+ * @param {number} max
+ * @returns {(value: *) => boolean}
+ */
+export function isIntegerBetween(min, max) {
+  return (value) => Number.isSafeInteger(value) && value >= min && value <= max;
+}
+
+/**
  * Checks whether a value belongs to the given enum-like object's values.
  * @param {*} value
  * @param {Object} enumObject - e.g. ApprovalStatus from config/constants.js
