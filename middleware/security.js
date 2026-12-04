@@ -221,6 +221,14 @@ export const emailChangeLimiter = authRateLimit({
   skip: (req) => req.body?.new_email === undefined,
 });
 
+/** Event image uploads per logged-in provider/admin. Place AFTER requireAuth + requireSelfOrAdmin. */
+export const imageUploadLimiter = authRateLimit({
+  envName: 'IMAGE_UPLOAD_RATE_LIMIT_MAX',
+  fallback: 20,
+  message: 'Too many image uploads, please try again later.',
+  keyGenerator: (req) => `user:${req.user.id}`,
+});
+
 /** Origins allowed to use the session cookie: the configured frontends plus the API itself. */
 const allowedOrigins = new Set([apiOrigin, ...trustedOrigins]);
 

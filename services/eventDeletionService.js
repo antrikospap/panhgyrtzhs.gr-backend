@@ -10,6 +10,7 @@ import { ApprovalStatus, UserRole } from '../config/constants.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { createIdSequence } from '../utils/ids.js';
 import { deleteEvent } from './eventsService.js';
+import { isActiveReservation } from './userEventsService.js';
 
 const nextRequestId = createIdSequence(eventDeletionRequests);
 
@@ -61,7 +62,7 @@ function findRequest(requestId) {
  *   paidTickets: number, revenue: number, interestedUsers: number, ratings: number}}
  */
 function eventActivity(eventId) {
-  const eventReservations = reservations.filter((r) => r.eventId === eventId);
+  const eventReservations = reservations.filter((r) => r.eventId === eventId && isActiveReservation(r));
   const eventPayments = payments.filter((p) => p.eventId === eventId);
   const event = events.find((e) => e.eventID === eventId);
   return {

@@ -1650,6 +1650,102 @@
         }
       }
     },
+    "/providers/{providerid}/event-images": {
+      "post": {
+        "tags": [
+          "Provider"
+        ],
+        "summary": "Upload an event banner image",
+        "description": "Uploads a JPEG, PNG, or WebP image (up to 5 MB), validates its image bytes, resizes and optimizes it to WebP (stripping EXIF/GPS metadata), stores it in the configured object/image storage (Cloudflare R2 in production), and returns the public URL to pass in `imgEvent` when creating or updating an event.\n",
+        "operationId": "uploadEventImage",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProviderId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "JPEG, PNG, or WebP image file (max 5 MB)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Event image uploaded successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "url": {
+                              "type": "string",
+                              "format": "uri",
+                              "example": "https://media.panhgyrtzhs.gr/events/9f3c1a2b-0000-0000-0000-000000000000.webp"
+                            },
+                            "key": {
+                              "type": "string",
+                              "example": "events/9f3c1a2b-0000-0000-0000-000000000000.webp"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "413": {
+            "description": "Image file exceeds the 5 MB limit (PAYLOAD_TOO_LARGE)"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "Image uploads are not enabled on this server (IMAGE_UPLOAD_UNAVAILABLE)"
+          }
+        }
+      }
+    },
     "/providers/{providerid}/events": {
       "get": {
         "tags": [
@@ -3450,8 +3546,7 @@
           },
           "imgEvent": {
             "type": "string",
-            "format": "uri",
-            "description": "URL pointing to the event image"
+            "description": "Optional URL or local /images/events/<filename> path pointing to the event image (empty string when omitted)."
           },
           "location": {
             "type": "string"
@@ -3494,7 +3589,6 @@
           "eventTitle",
           "date",
           "time",
-          "imgEvent",
           "location",
           "region",
           "price",
@@ -3517,7 +3611,8 @@
           },
           "imgEvent": {
             "type": "string",
-            "format": "uri",
+            "nullable": true,
+            "description": "Optional https:// URL (e.g. returned by POST /providers/{providerid}/event-images) or /images/events/<filename> path; empty when omitted.",
             "example": "https://example.com/image.jpg"
           },
           "location": {

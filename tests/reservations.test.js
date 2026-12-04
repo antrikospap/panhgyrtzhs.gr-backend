@@ -235,3 +235,22 @@ describe('account deletion releases the reservations', () => {
     assert.equal(payments.filter((p) => p.userId === 10).length, paymentsBefore, 'payments are kept');
   });
 });
+
+describe('service-level validation guards', () => {
+  it('rejects invalid inputs when called directly', () => {
+    const upcoming = eventStartingIn(24 * 30);
+    const past = eventStartingIn(-24);
+    past.price = 0;
+    interests.push({ userId: 2, eventId: past.eventID, interested: true });
+
+    for (const call of [
+      () => service.reserveEvent(2, upcoming.eventID, 0),
+      () => service.declareInterest(2, upcoming.eventID, 'yes'),
+      () => service.addMyEvent(2, upcoming.eventID, 'GOING'),
+      () => service.prepayForEvent(2, upcoming.eventID, 1, 'CASH'),
+      () => service.ratePastEvent(2, past.eventID, 6),
+    ]) {
+      assert.throws(call, (error) => error.statusCode === 400 && error.code === 'VALIDATION_ERROR');
+    }
+  });
+});

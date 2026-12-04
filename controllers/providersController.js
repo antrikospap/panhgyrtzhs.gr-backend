@@ -2,6 +2,7 @@ import * as usersService from '../services/usersService.js';
 import * as eventsService from '../services/eventsService.js';
 import * as eventDeletionService from '../services/eventDeletionService.js';
 import * as subscriptionService from '../services/subscriptionService.js';
+import * as imageStorageService from '../services/imageStorageService.js';
 import { successResponse } from '../utils/responses.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { asyncHandler } from '../utils/helpers.js';
@@ -29,6 +30,18 @@ export const getProviderHome = asyncHandler(async (req, res) => {
   return res.status(200).json(successResponse({ placeholder: true, profile }, 'Provider home page (placeholder).'));
 });
 
+
+/**
+ * 2. POST /providers/{providerid}/event-images - Upload and optimize an event banner image
+ */
+export const uploadEventImage = asyncHandler(async (req, res) => {
+  if (!req.file) {
+    throw new AppError('An image file is required in the "image" field.', 400, 'VALIDATION_ERROR');
+  }
+
+  const uploaded = await imageStorageService.uploadEventImage(req.file.buffer);
+  return res.status(201).json(successResponse(uploaded, 'Event image uploaded successfully.'));
+});
 
 /**
  * 2. POST /providers/{providerid}/events - Create an event by a provider (createProviderEvent)

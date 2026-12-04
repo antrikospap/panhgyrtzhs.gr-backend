@@ -7,6 +7,7 @@ import { ApprovalStatus, EventCategory, EventRules, UserRole } from '../config/c
 import { AppError } from '../middleware/errorHandler.js';
 import { eventStartsAt, todayInGreece } from '../utils/helpers.js';
 import { createIdSequence } from '../utils/ids.js';
+import { deleteEventImage } from './imageStorageService.js';
 
 /** Event ids are never reused (see utils/ids.js): other records reference events by id. */
 const nextEventId = createIdSequence(events, 'eventID');
@@ -45,8 +46,8 @@ export const ADMIN_ONLY_EVENT_FIELDS = Object.freeze(['status', 'providerId', 'p
 /** Event fields nobody may write: the identifier referenced by reservations, payments, ratings and interests. */
 export const IMMUTABLE_EVENT_FIELDS = Object.freeze(['eventID']);
 
-/** EventInput fields required when an event is created (docs/swagger.json); description is optional. */
-const REQUIRED_EVENT_FIELDS = EVENT_INPUT_FIELDS.filter((field) => field !== 'description');
+/** EventInput fields required when an event is created (docs/swagger.json); description and imgEvent are optional. */
+const REQUIRED_EVENT_FIELDS = EVENT_INPUT_FIELDS.filter((field) => field !== 'description' && field !== 'imgEvent');
 
 /** Value rules for every EventInput field: [check, message]. */
 const EVENT_INPUT_RULES = Object.freeze({
@@ -54,8 +55,8 @@ const EVENT_INPUT_RULES = Object.freeze({
   date: [isValidDateString, 'date must be a real calendar date (YYYY-MM-DD).'],
   time: [isTimeOfDay, 'time must be a 24-hour time HH:MM (e.g. 21:30).'],
   imgEvent: [
-    (value) => isHttpsUrl(value) || isLocalEventImagePath(value),
-    'imgEvent must be an https:// link or a local /images/events/<filename> path.',
+    (value) => value === '' || value === null || isHttpsUrl(value) || isLocalEventImagePath(value),
+    'imgEvent must be an https:// link, a local /images/events/<filename> path, or empty.',
   ],
   location: [isTextUpTo(EventRules.LOCATION_MAX_LENGTH), `location must be a text of at most ${EventRules.LOCATION_MAX_LENGTH} characters.`],
   region: [isTextUpTo(EventRules.REGION_MAX_LENGTH), `region must be a text of at most ${EventRules.REGION_MAX_LENGTH} characters.`],
@@ -382,6 +383,7 @@ export function createEvent(providerId, eventData, actor) {
 
   const newEvent = {
     ...fields,
+    imgEvent: fields.imgEvent || '',
     eventID: nextEventId(),
     providerId: owner.id,
     provider: fields.provider ?? owner.organization ?? owner.username,
@@ -437,12 +439,17 @@ export function updateEvent(eventId, eventData, actor) {
     throw new AppError(`capacity cannot be lower than the ${soldAfterUpdate} tickets already sold.`, 400, 'VALIDATION_ERROR');
   }
 
+  const previousImage = event.imgEvent;
   for (const [key, value] of Object.entries(fields)) event[key] = value;
+  if ('imgEvent' in fields) event.imgEvent = fields.imgEvent || '';
   if ('providerId' in fields && !('provider' in fields)) {
     const owner = findProvider(fields.providerId);
     event.provider = owner.organization ?? owner.username;
   }
   if (!isAdmin) event.status = ApprovalStatus.PENDING;
+  if ('imgEvent' in fields && previousImage && previousImage !== event.imgEvent) {
+    void deleteEventImage(previousImage);
+  }
   return event;
 }
 
@@ -473,9 +480,12 @@ export function deleteEvent(eventId) {
   if (index === -1) {
     throw new AppError(`Event ${eventId} not found.`, 404, 'NOT_FOUND');
   }
-  events.splice(index, 1);
+  const [removed] = events.splice(index, 1);
   removeEventRows(reservations, eventId);
   removeEventRows(interests, eventId);
+  if (removed.imgEvent) {
+    void deleteEventImage(removed.imgEvent);
+  }
 }
 
 /**

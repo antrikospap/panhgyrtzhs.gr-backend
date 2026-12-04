@@ -1,5 +1,3 @@
-import { AppError } from '../middleware/errorHandler.js';
-
 const athensDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Athens' });
 
 /**
@@ -47,18 +45,6 @@ export function eventStartsAt(date, time = '00:00') {
   let instant = wall - athensOffsetMs(wall);
   instant = wall - athensOffsetMs(instant);
   return new Date(instant);
-}
-
-/**
- * Placeholder route handler for documented endpoints that are not implemented yet.
- * Responds 501 NOT_IMPLEMENTED through the error handler.
- * @param {string} feature - human-readable name, e.g. "Account update"
- * @returns {import('express').RequestHandler}
- */
-export function notImplemented(feature) {
-  return (req, res, next) => {
-    next(new AppError(`${feature} is not implemented yet.`, 501, 'NOT_IMPLEMENTED'));
-  };
 }
 
 /**

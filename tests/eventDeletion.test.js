@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 
 const { events } = await import('../data/events.js');
 const { eventDeletionRequests } = await import('../data/eventDeletionRequests.js');
+const { reservations } = await import('../data/reservations.js');
 
 const eventById = (id) => events.find((e) => e.eventID === id);
 
@@ -170,6 +171,31 @@ describe('admin review: /events/deletion-requests', () => {
     assert.equal(review.activity.reservations, 1);
     assert.equal(review.activity.payments, 1);
     assert.equal(review.activity.revenue, 16);
+  });
+
+  it('ignores lapsed reservations in event activity', async () => {
+    const req = requestFor(110);
+    const beforeRes = await api(`/events/deletion-requests/${req.id}`, { cookie: admin });
+    const before = (await beforeRes.json()).data.activity;
+
+    const lapsed = {
+      id: 99001,
+      userId: 3,
+      eventId: 110,
+      numberOfTickets: 4,
+      reservedAt: new Date(Date.now() - 50 * 3600 * 1000).toISOString(),
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+    reservations.push(lapsed);
+    try {
+      const afterRes = await api(`/events/deletion-requests/${req.id}`, { cookie: admin });
+      const after = (await afterRes.json()).data.activity;
+      assert.equal(after.reservations, before.reservations);
+      assert.equal(after.reservedTickets, before.reservedTickets);
+    } finally {
+      const idx = reservations.indexOf(lapsed);
+      if (idx !== -1) reservations.splice(idx, 1);
+    }
   });
 
   it('returns one request by id, 404 for unknown ids and 400 for bad filters', async () => {
