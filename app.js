@@ -66,6 +66,7 @@ app.use(
     redirect: false,
     setHeaders: (res) => res.set('Cross-Origin-Resource-Policy', 'cross-origin'),
   }),
+  (req, res, next) => next(new AppError(`Route ${req.originalUrl} not found.`, 404, 'NOT_FOUND')),
 );
 
 if (process.env.NODE_ENV !== 'production') {
