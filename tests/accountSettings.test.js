@@ -1,14 +1,14 @@
 /**
  * Integration tests for account self-service:
  *   - PUT    /users/{username}                      username, email (two-step) and password changes
- *   - GET    /email-change?token=                   the two email-change links
+ *   - POST   /email-change { token }                the two email-change steps (the links open the frontend)
  *   - DELETE /users/{username}                      account deletion
  *   - GET/DELETE /users/{username}/sessions[/{id}]  session management
  * Accounts are created through the real sign-up + verification flow, so every account has its
  * application profile like a real one.
  * Run with: npm test
  */
-import { authDb, sessionCookieForMockUser, startServer, apiClient } from './helpers.js';
+import { authDb, linkOf, openEmailLink, sessionCookieForMockUser, startServer, apiClient } from './helpers.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -34,6 +34,9 @@ function linkPath(mail) {
   const url = new URL(mail.text.match(/https?:\/\/\S+/)[0]);
   return `${url.pathname}${url.search}`;
 }
+
+/** Opens the (only) link of an email the way its frontend page does (see openEmailLink). */
+const open = (mail, options) => openEmailLink(api, linkOf(mail), options);
 
 /** The token of the (only) link in an email. */
 const linkToken = (mail) => new URL(`http://x${linkPath(mail)}`).searchParams.get('token');
@@ -62,7 +65,7 @@ async function createAccount(username) {
   const email = `${username.replace(/_/g, '-')}@example.gr`;
   const signUp = await api('/usersignup', { method: 'POST', body: { username, email, password: PASSWORD } });
   assert.equal(signUp.status, 201);
-  assert.equal((await api(linkPath(lastMail(email, 'Verify')))).status, 200, 'email verified');
+  assert.equal((await open(lastMail(email, 'Verify'))).status, 200, 'email verified');
   const cookie = await login({ email, password: PASSWORD });
   assert.ok(cookie, 'logged in');
   return { username, email, cookie };
@@ -81,7 +84,7 @@ after(() => server.close());
 describe('PUT /users/{username}: username', () => {
   it('changes the username: new URL, new login name, old name freed', async () => {
     const account = await createAccount('rename_me');
-    const res = await updateAccount('rename_me', account.cookie, { new_username: 'Renamed_User' });
+    const res = await updateAccount('rename_me', account.cookie, { new_username: 'Renamed_User', current_password: PASSWORD });
 
     assert.equal(res.status, 200);
     const body = await res.json();
@@ -98,10 +101,26 @@ describe('PUT /users/{username}: username', () => {
 
   it('refuses a username that is taken and changes nothing', async () => {
     const account = await createAccount('wants_taken');
-    const res = await updateAccount('wants_taken', account.cookie, { new_username: 'eleni_p' });
+    const res = await updateAccount('wants_taken', account.cookie, { new_username: 'eleni_p', current_password: PASSWORD });
     assert.equal(res.status, 400);
     assert.equal((await res.json()).error, 'USERNAME_IS_ALREADY_TAKEN');
     assert.equal((await api('/users/wants_taken', { cookie: account.cookie })).status, 200);
+  });
+
+  it('requires the current password for a username change (400 without, 403 when wrong) and changes nothing', async () => {
+    const account = await createAccount('needs_pass');
+    const missing = await updateAccount('needs_pass', account.cookie, { new_username: 'stolen_name' });
+    assert.equal(missing.status, 400);
+    const missingBody = await missing.json();
+    assert.equal(missingBody.error, 'VALIDATION_ERROR');
+    assert.match(missingBody.message, /current_password/);
+
+    const wrong = await updateAccount('needs_pass', account.cookie, { new_username: 'stolen_name', current_password: 'wrong-password' });
+    assert.equal(wrong.status, 403);
+    assert.equal((await wrong.json()).error, 'INVALID_PASSWORD');
+
+    assert.equal((await api('/users/needs_pass', { cookie: account.cookie })).status, 200, 'username unchanged');
+    assert.equal(await login({ username: 'stolen_name', password: PASSWORD }), null, 'the new name was never taken');
   });
 
   it('validates the input: invalid username, no change requested, unknown field', async () => {
@@ -175,12 +194,12 @@ describe('PUT /users/{username}: email (two steps)', () => {
     assert.match(linkPath(approval), /^\/email-change\?token=/);
     assert.equal(mailCount(newEmail), 0, 'nothing goes to the new address before the approval');
 
-    const approved = await api(linkPath(approval));
+    const approved = await open(approval);
     assert.equal(approved.status, 200);
     assert.deepEqual((await approved.json()).data, { step: 'approved', newEmail, emailChanged: false });
 
     const confirmation = lastMail(newEmail, 'Confirm your new email address');
-    const changed = await api(linkPath(confirmation));
+    const changed = await open(confirmation);
     assert.equal(changed.status, 200);
     assert.deepEqual((await changed.json()).data, { step: 'changed', newEmail, emailChanged: true });
 
@@ -189,7 +208,7 @@ describe('PUT /users/{username}: email (two steps)', () => {
     assert.ok(await login({ email: newEmail, password: PASSWORD }), 'logs in with the new email (still verified)');
     assert.equal(await login({ email: account.email, password: PASSWORD }), null, 'old email no longer works');
 
-    assert.equal((await api(linkPath(confirmation))).status, 400, 'the confirmation link cannot be reused');
+    assert.equal((await open(confirmation)).status, 400, 'the confirmation link cannot be reused');
   });
 
   it('answers the same for an address that is already registered, and sends no email', async () => {
@@ -205,13 +224,13 @@ describe('PUT /users/{username}: email (two steps)', () => {
     const account = await createAccount('email_raced');
     const newEmail = 'race-target@example.gr';
     await updateAccount('email_raced', account.cookie, { new_email: newEmail, current_password: PASSWORD });
-    await api(linkPath(lastMail(account.email, 'Approve your email change')));
+    await open(lastMail(account.email, 'Approve your email change'));
     const confirmation = lastMail(newEmail, 'Confirm your new email address');
 
     const signUp = await api('/usersignup', { method: 'POST', body: { username: 'race_winner', email: newEmail, password: PASSWORD } });
     assert.equal(signUp.status, 201);
 
-    const res = await api(linkPath(confirmation));
+    const res = await open(confirmation);
     assert.equal(res.status, 409);
     assert.equal((await res.json()).error, 'EMAIL_UNAVAILABLE');
     assert.equal(authDb.user.filter((u) => u.email === newEmail).length, 1, 'one account per email');
@@ -239,9 +258,10 @@ describe('PUT /users/{username}: email (two steps)', () => {
     const changeToken = linkToken(lastMail(account.email, 'Approve your email change'));
     const signUpToken = linkToken(lastMail(account.email, 'Verify'));
 
-    assert.equal((await api(`/usersignup?token=${encodeURIComponent(changeToken)}`)).status, 400);
-    assert.equal((await api(`/email-change?token=${encodeURIComponent(signUpToken)}`)).status, 400);
-    assert.equal((await api('/email-change?token=garbage')).status, 400);
+    const post = (path, token) => api(path, { method: 'POST', body: { token } });
+    assert.equal((await post('/usersignup/verify', changeToken)).status, 400);
+    assert.equal((await post('/email-change', signUpToken)).status, 400);
+    assert.equal((await post('/email-change', 'garbage')).status, 400);
   });
 
   it('refuses an email-change link opened while logged in to another account', async () => {
@@ -249,7 +269,7 @@ describe('PUT /users/{username}: email (two steps)', () => {
     const intruder = await createAccount('link_intruder');
     await updateAccount('link_owner', account.cookie, { new_email: 'owner-new@example.gr', current_password: PASSWORD });
 
-    const res = await api(linkPath(lastMail(account.email, 'Approve your email change')), { cookie: intruder.cookie });
+    const res = await open(lastMail(account.email, 'Approve your email change'), { cookie: intruder.cookie });
     assert.equal(res.status, 403);
     assert.equal((await res.json()).error, 'WRONG_ACCOUNT');
   });
@@ -305,7 +325,7 @@ describe('owner only', () => {
     const admin = await sessionCookieForMockUser(1);
     const other = await createAccount('nosy_other');
     for (const cookie of [admin, other.cookie]) {
-      assert.equal((await updateAccount('protected_one', cookie, { new_username: 'hijacked' })).status, 403);
+      assert.equal((await updateAccount('protected_one', cookie, { new_username: 'hijacked', current_password: PASSWORD })).status, 403);
       assert.equal((await api('/users/protected_one', { method: 'DELETE', cookie, body: { current_password: PASSWORD } })).status, 403);
       assert.equal((await api('/users/protected_one/sessions', { cookie })).status, 403);
       assert.equal((await api('/users/protected_one/sessions', { method: 'DELETE', cookie })).status, 403);

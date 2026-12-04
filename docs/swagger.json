@@ -65,8 +65,8 @@
         "tags": [
           "Events"
         ],
-        "summary": "Search events with filters (location, date, category, price)",
-        "description": "Returns APPROVED events matching the guest's filters. Every parameter is validated and an invalid value returns **400 VALIDATION_ERROR** (it is never silently ignored): impossible calendar dates (e.g. 2026-02-31), a non-numeric/negative maxPrice, an unknown category, or a repeated parameter.\n",
+        "summary": "Search events with filters (location, optional date, category, price)",
+        "description": "Returns APPROVED events matching the guest's filters. When `date` is omitted, returns all future APPROVED events matching `location`, sorted soonest first. Every parameter is validated and an invalid or unknown value returns **400 VALIDATION_ERROR** (it is never silently ignored): impossible calendar dates (e.g. 2026-02-31), a non-numeric/negative maxPrice, an unknown category, or a repeated parameter.\n",
         "operationId": "getEvents",
         "parameters": [
           {
@@ -84,13 +84,13 @@
           {
             "name": "date",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
               "format": "date",
               "example": "2026-07-15"
             },
-            "description": "A real calendar date in YYYY-MM-DD format (impossible dates such as 2026-02-31 are rejected)."
+            "description": "Optional. A real calendar date in YYYY-MM-DD format (impossible dates such as 2026-02-31 are rejected). When omitted, returns all future APPROVED events for the location."
           },
           {
             "name": "category",
@@ -682,7 +682,7 @@
           "Account"
         ],
         "summary": "Edit the user's account information",
-        "description": "Updates the logged-in user's own account: any subset of username, email and password. Handled by the AccountSettingsController.\n\n**Owner only** (admins get 403 too): the change always applies to the account of the session. All inputs and `current_password` are checked before anything is applied; then the changes are applied in the order username, email request, password.\n\n- **new_username**: applied immediately. The account page moves to `/users/{new_username}` (returned in `Location` and `data.accountUrl`); the same session keeps working. Login uses the new username; the old one is freed. A taken username returns 400 USERNAME_IS_ALREADY_TAKEN and changes nothing.\n- **new_password** (needs `current_password`): applied immediately. **Every other session is logged out**; this device gets a new session cookie (`Set-Cookie`). A notice is emailed to the account.\n- **new_email** (needs `current_password`): a two-step change. 1) An approval link is emailed to the **current** address. 2) Opening it emails a confirmation link to the **new** address. 3) Opening that one replaces the email (`GET /email-change`). The account stays verified. The response is the same whether or not the new address is registered (a registered one simply gets no email). If someone registers the new address before step 3, step 3 fails with 409 EMAIL_UNAVAILABLE.\n\nRate limited: wrong current passwords per account (ACCOUNT_PASSWORD_RATE_LIMIT_MAX, shared with DELETE), accepted email changes per account (EMAIL_CHANGE_RATE_LIMIT_MAX).\n",
+        "description": "Updates the logged-in user's own account: any subset of username, email and password. Handled by the AccountSettingsController.\n\n**Owner only** (admins get 403 too): the change always applies to the account of the session. All inputs and `current_password` are checked before anything is applied; then the changes are applied in the order username, email request, password.\n\n- **new_username**: applied immediately. The account page moves to `/users/{new_username}` (returned in `Location` and `data.accountUrl`); the same session keeps working. Login uses the new username; the old one is freed. A taken username returns 400 USERNAME_IS_ALREADY_TAKEN and changes nothing.\n- **new_password** (needs `current_password`): applied immediately. **Every other session is logged out**; this device gets a new session cookie (`Set-Cookie`). A notice is emailed to the account.\n- **new_email** (needs `current_password`): a two-step change. 1) An approval link is emailed to the **current** address. 2) Opening it emails a confirmation link to the **new** address. 3) Opening that one replaces the email. Both links open the frontend `/email-change` page, whose Confirm button sends `POST /email-change`. The account stays verified. The response is the same whether or not the new address is registered (a registered one simply gets no email). If someone registers the new address before step 3, step 3 fails with 409 EMAIL_UNAVAILABLE.\n\nRate limited: wrong current passwords per account (ACCOUNT_PASSWORD_RATE_LIMIT_MAX, shared with DELETE), accepted email changes per account (EMAIL_CHANGE_RATE_LIMIT_MAX).\n",
         "operationId": "updateUserAccount",
         "security": [
           {
@@ -757,7 +757,7 @@
                   "success": false,
                   "data": null,
                   "error": "VALIDATION_ERROR",
-                  "message": "\"current_password\" is required to change the email or the password."
+                  "message": "\"current_password\" is required to change the username, the email or the password."
                 }
               }
             }
@@ -797,7 +797,7 @@
           "Account"
         ],
         "summary": "Delete the user's account",
-        "description": "Permanently deletes the logged-in user's own account after checking the password. Handled by the AccountSettingsController.\n\n**Owner only** (admins get 403 too). Deletes the account, its credentials and **all its sessions** (logged out on every device; the response clears the session cookie), the profile and the user's event interests. Reservations, payments and ratings stay as records of past activity. The username and email can be registered again. A notice is emailed to the former address.\n\nRefused with 409: ACCOUNT_HAS_EVENTS while the account still owns events (delete them first; a published event needs an approved deletion request), LAST_ADMIN for the last admin account.\n\nRate limited: wrong passwords per account (ACCOUNT_PASSWORD_RATE_LIMIT_MAX, shared with PUT).\n",
+        "description": "Permanently deletes the logged-in user's own account after checking the password. Handled by the AccountSettingsController.\n\n**Owner only** (admins get 403 too). Deletes the account, its credentials and **all its sessions** (logged out on every device; the response clears the session cookie), the profile, the user's event interests and reservations (the held seats go back on sale). Payments and ratings stay as records of past activity. The username and email can be registered again. A notice is emailed to the former address.\n\nRefused with 409: ACCOUNT_HAS_EVENTS while the account still owns events (delete them first; a published event needs an approved deletion request), LAST_ADMIN for the last admin account.\n\nRate limited: wrong passwords per account (ACCOUNT_PASSWORD_RATE_LIMIT_MAX, shared with PUT).\n",
         "operationId": "deleteUserAccount",
         "security": [
           {
@@ -895,7 +895,7 @@
           "Auth"
         ],
         "summary": "Guest signup",
-        "description": "Registers a new guest as a user (role USER) with username, email and password, and emails a verification link (GET /usersignup?token=...). The account cannot log in until the email is verified.\n\nTo prevent user enumeration, an email that is already registered receives the same 201 response; the real owner is notified by email instead. Usernames are case-insensitive and stored lowercase. Rate limited per IP (SIGNUP_RATE_LIMIT_MAX).\n\nIf the email belongs to an account that was never verified, that pending account is **replaced** by this sign-up (new username/password, new verification link; links sent for the old pending account stop working). Verified accounts are never replaced. Accounts that stay unverified for 24 hours are deleted automatically, freeing their email and username.\n",
+        "description": "Registers a new guest as a user (role USER) with username, email and password, and emails a verification link to the frontend `/verify-email` page, whose Confirm button sends POST /usersignup/verify. The account cannot log in until the email is verified.\n\nTo prevent user enumeration, an email that is already registered receives the same 201 response; the real owner is notified by email instead. Usernames are case-insensitive and stored lowercase. Rate limited per IP (SIGNUP_RATE_LIMIT_MAX) and per target email (EMAIL_RECIPIENT_RATE_LIMIT_MAX, shared with the other routes that send an email). Unknown fields return 400.\n\nAn existing account is **never replaced**, verified or not: a sign-up with the email of a pending (unverified) account also gets the same 201 response, changes nothing, and the owner is emailed instead. The owner finishes their own sign-up with the earlier link (or POST /usersignup/resend-verification), or, if they did not start it, claims the address with a password reset (POST /password-reset), which sets their password, verifies the email and logs out every session. Accounts that stay unverified for 24 hours are deleted automatically, freeing their email and username.\n",
         "operationId": "signup",
         "requestBody": {
           "required": true,
@@ -950,31 +950,51 @@
             "$ref": "#/components/responses/InvalidOrigin"
           }
         }
-      },
-      "get": {
+      }
+    },
+    "/usersignup/verify": {
+      "post": {
         "tags": [
           "Auth"
         ],
         "summary": "Verify the email address of a new signup",
-        "description": "Target of the link in the verification email. Marks the account's email as verified so the user can log in. The token is a signed token valid for 1 hour. Verifying an already verified email succeeds again. Does not log the user in. Rate limited per IP (TOKEN_RATE_LIMIT_MAX, shared with the other link endpoints).\n",
+        "description": "Verifies the email address of a new account so the user can log in. The verification email links to the frontend `/verify-email` page (FRONTEND_URL), which shows a **Confirm** button that sends this POST with the token from the link. It changes state, so it is a POST (origin-checked: another website gets 403 INVALID_ORIGIN); `GET /usersignup?token=` answers 405, so mail scanners and link previews never verify an account.\n\nThe token is a signed token valid for 1 hour. Verifying an already verified email succeeds again. Does not log the user in. Email-change tokens are refused (400 INVALID_TOKEN). Unknown body fields return 400. Rate limited per IP (TOKEN_RATE_LIMIT_MAX, shared with the other link endpoints).\n",
         "operationId": "verifySignupEmail",
-        "parameters": [
-          {
-            "name": "token",
-            "in": "query",
-            "required": true,
-            "description": "Verification token from the email link",
-            "schema": {
-              "type": "string"
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "description": "The `token` query parameter of the verification link"
+                  }
+                }
+              },
+              "example": {
+                "token": "eyJhbGciOiJIUzI1NiJ9..."
+              }
             }
           }
-        ],
+        },
         "responses": {
           "200": {
             "$ref": "#/components/responses/EmailVerified"
           },
           "400": {
             "$ref": "#/components/responses/AuthBadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/InvalidOrigin"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -991,7 +1011,7 @@
           "Auth"
         ],
         "summary": "Resend the email verification link",
-        "description": "Sends a new verification link (GET /usersignup?token=...) to an account whose email is not verified yet, e.g. when the original 1-hour link expired.\n\nTo prevent user enumeration the response is always the same 200, whether the email is unknown, already verified or pending verification, and every response takes at least ~500 ms so timing reveals nothing either. Previously sent links stay valid until they expire. Rate limited per IP (EMAIL_RATE_LIMIT_MAX) and per target email (EMAIL_RECIPIENT_RATE_LIMIT_MAX, one counter shared with POST /password-reset).\n",
+        "description": "Sends a new verification link (to the frontend `/verify-email` page, confirmed with POST /usersignup/verify) to an account whose email is not verified yet, e.g. when the original 1-hour link expired.\n\nTo prevent user enumeration the response is always the same 200, whether the email is unknown, already verified or pending verification, and every response takes at least ~500 ms so timing reveals nothing either. Previously sent links stay valid until they expire. Rate limited per IP (EMAIL_RATE_LIMIT_MAX) and per target email (EMAIL_RECIPIENT_RATE_LIMIT_MAX, one counter shared with POST /password-reset).\n",
         "operationId": "resendVerificationEmail",
         "requestBody": {
           "required": true,
@@ -1039,7 +1059,7 @@
           "Auth"
         ],
         "summary": "Guest signup as a potential provider",
-        "description": "Registers a new guest as a potential provider, pending admin approval.\n\n- Creates a normal account (role **USER**) and a **PENDING** registration request with the submitted documents. The applicant can use the site as a normal user meanwhile.\n- The **username is generated** from the organization (Greek transliterated to Latin, e.g. \"Πολιτιστικός Σύλλογος Χανίων\" becomes `politistikos_syllogos`, with `_2`, `_3`... when taken). It is sent in the approval email; the applicant can always log in with the email address too.\n- A verification link is emailed, exactly like `POST /usersignup`. An admin can approve only after the email is verified.\n- To prevent account enumeration an email that is **already registered gets the same 201 response**; no account or request is created and the owner is notified by email.\n- An unverified pending account with the same email is replaced; applicants who never verify are deleted after 24 hours together with their request.\n\nUnknown fields return 400. Rate limited per IP together with `POST /usersignup` (SIGNUP_RATE_LIMIT_MAX).\n",
+        "description": "Registers a new guest as a potential provider, pending admin approval.\n\n- Creates a normal account (role **USER**) and a **PENDING** registration request with the submitted documents. The applicant can use the site as a normal user meanwhile.\n- The **username is generated** from the organization (Greek transliterated to Latin, e.g. \"Πολιτιστικός Σύλλογος Χανίων\" becomes `politistikos_syllogos`, with `_2`, `_3`... when taken). It is sent in the approval email; the applicant can always log in with the email address too.\n- A verification link is emailed, exactly like `POST /usersignup`. An admin can approve only after the email is verified.\n- To prevent account enumeration an email that is **already registered gets the same 201 response**; no account or request is created and the owner is notified by email.\n- An existing account with the same email is never replaced, verified or not (same 201 response, the owner is emailed; see `POST /usersignup`). Applicants who never verify are deleted after 24 hours together with their request.\n\nUnknown fields return 400. Rate limited per IP together with `POST /usersignup` (SIGNUP_RATE_LIMIT_MAX) and per target email (EMAIL_RECIPIENT_RATE_LIMIT_MAX).\n",
         "operationId": "providerSignup",
         "requestBody": {
           "required": true,
@@ -1204,8 +1224,17 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -1233,8 +1262,17 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -1270,8 +1308,14 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -1324,8 +1368,14 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -1342,7 +1392,7 @@
           "Payments"
         ],
         "summary": "Prepay for an event",
-        "description": "Allows a user to prepay (purchase tickets in advance) for an event. Handled by the EventDetailsController.\n",
+        "description": "Allows a user to prepay (purchase tickets in advance) for an event. Handled by the EventDetailsController.\n\nPaying turns the user's active reservation for the event (if any) into tickets; a lapsed reservation holds no seats, so its tickets are counted fresh. At most 10 tickets per user per event.\n",
         "operationId": "prepayForEvent",
         "parameters": [
           {
@@ -1366,6 +1416,7 @@
                   "numberOfTickets": {
                     "type": "integer",
                     "minimum": 1,
+                    "maximum": 10,
                     "example": 2
                   },
                   "paymentMethod": {
@@ -1383,8 +1434,14 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -1401,7 +1458,7 @@
           "Reservations"
         ],
         "summary": "Reserve a spot for an event",
-        "description": "Allows a user to make a reservation for an event. Handled by the ReservationController.\n",
+        "description": "Allows a user to make a reservation for an event. Handled by the ReservationController.\n\nA reservation is a temporary seat hold: it must be paid (POST .../payment) to become tickets. An unpaid reservation lapses at `expiresAt` (48 hours after it was made, or when the event starts if that is sooner); it then frees its seats, no longer shows as RESERVED and can be replaced by a new one. At most 10 tickets per user per event (one active reservation or payment per user per event). The response data is the reservation: `id`, `userId`, `eventId`, `numberOfTickets`, `reservedAt` and `expiresAt` (ISO timestamps).\n\nOnly the account itself (role USER) may use it.\n",
         "operationId": "reserveEvent",
         "parameters": [
           {
@@ -1424,6 +1481,7 @@
                   "numberOfTickets": {
                     "type": "integer",
                     "minimum": 1,
+                    "maximum": 10,
                     "example": 2
                   }
                 }
@@ -1438,8 +1496,14 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -1459,7 +1523,7 @@
           "PastEvents"
         ],
         "summary": "Rate a past event",
-        "description": "Allows a user to submit or update their rating for a past event they attended. Handled by the PastEventController.\n",
+        "description": "Allows a user to submit or update their rating for a past event they attended. Handled by the PastEventController.\n\nThe user must have paid for the event (or declared interest if it is a free event with `price = 0`). An unpaid reservation does not count: it lapses by the time the event starts.\n",
         "operationId": "ratePastEvent",
         "parameters": [
           {
@@ -1497,8 +1561,14 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -1581,6 +1651,63 @@
       }
     },
     "/providers/{providerid}/events": {
+      "get": {
+        "tags": [
+          "Provider"
+        ],
+        "summary": "List the provider's own events",
+        "description": "Every event of the provider in every status (PENDING, APPROVED, REJECTED), soonest first. Lets the provider portal show its events with the actions each status allows: edit or delete while PENDING, delete when REJECTED, request deletion when APPROVED. Only the provider itself or an admin (403 otherwise).\n",
+        "operationId": "listProviderEvents",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProviderId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provider events retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiSuccessResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/EventEntity"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        }
+      },
       "post": {
         "tags": [
           "Provider"
@@ -1610,8 +1737,14 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -1625,7 +1758,7 @@
           "Provider"
         ],
         "summary": "Update an existing event",
-        "description": "Edits an existing event.\n\nProviders can edit an event ONLY while it is PENDING (not yet reviewed by an admin). The edited event stays PENDING and goes back to the admins for verification. Once an event is APPROVED or REJECTED it is locked for providers: any edit returns 409 EVENT_NOT_EDITABLE and nothing changes. Admins can edit events in any status.\n\nOnly EventInput fields are accepted from providers. Admin-only fields (status, providerId, provider, ticketsSold, rating) sent by a non-admin are rejected with 403 FORBIDDEN_FIELD; eventID can never be changed (400 IMMUTABLE_FIELD); unknown fields return 400 UNKNOWN_FIELD.\n",
+        "description": "Edits an existing event.\n\nProviders can edit an event ONLY while it is PENDING (not yet reviewed by an admin). The edited event stays PENDING and goes back to the admins for verification. Once an event is APPROVED or REJECTED it is locked for providers: any edit returns 409 EVENT_NOT_EDITABLE and nothing changes. Admins can edit events in any status, except they cannot move an APPROVED event with sold tickets (`ticketsSold > 0`) away from APPROVED (409 EVENT_HAS_SALES).\n\nOnly EventInput fields are accepted from providers. Admin-only fields (status, providerId, provider, ticketsSold, rating) sent by a non-admin are rejected with 403 FORBIDDEN_FIELD; eventID can never be changed (400 IMMUTABLE_FIELD); unknown fields return 400 UNKNOWN_FIELD.\n",
         "operationId": "updateEvent",
         "parameters": [
           {
@@ -1652,11 +1785,17 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -1719,6 +1858,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
           "408": {
             "$ref": "#/components/responses/Timeout"
           },
@@ -1726,7 +1868,7 @@
             "$ref": "#/components/responses/DeletionConflict"
           }
         },
-        "description": "Deletes an event of the provider.\n\n- PENDING or REJECTED events (never published) are deleted directly by their provider.\n- APPROVED (published) events cannot be deleted by the provider: the request returns 409 DELETION_REQUEST_REQUIRED and the provider must submit a deletion request (POST .../deletion-requests) for an admin to review.\n- Admins can delete any event directly; pending deletion requests for it are closed as APPROVED.\n\nRequires the session of the provider in {providerid} (or an admin). Another provider's event returns 404.\n",
+        "description": "Deletes an event of the provider.\n\n- PENDING or REJECTED events (never published) are deleted directly by their provider.\n- APPROVED (published) events cannot be deleted by the provider: the request returns 409 DELETION_REQUEST_REQUIRED and the provider must submit a deletion request (POST .../deletion-requests) for an admin to review.\n- Admins can delete any event directly; pending deletion requests for it are closed as APPROVED.\n\nDeleting an event releases its reservations and removes its interests; its payments and ratings are kept as history. Event ids are never reused.\n\nRequires the session of the provider in {providerid} (or an admin). Another provider's event returns 404.\n",
         "security": [
           {
             "sessionCookie": []
@@ -1772,8 +1914,14 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
@@ -1824,8 +1972,14 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -2361,7 +2515,7 @@
           "Admin"
         ],
         "summary": "Approve or reject an event deletion request",
-        "description": "APPROVED deletes the event (a snapshot is kept in the request); REJECTED keeps the event and requires an adminNote, which the provider can read. A request can be reviewed only once (409 REQUEST_ALREADY_REVIEWED). Requires an ADMIN session.\n",
+        "description": "APPROVED deletes the event (a snapshot is kept in the request; its reservations and interests are released, its payments and ratings kept); REJECTED keeps the event and requires an adminNote, which the provider can read. A request can be reviewed only once (409 REQUEST_ALREADY_REVIEWED). Requires an ADMIN session.\n",
         "operationId": "reviewEventDeletionRequest",
         "security": [
           {
@@ -2453,7 +2607,7 @@
           "Admin"
         ],
         "summary": "Approve or reject a provider's event post",
-        "description": "Requires an authenticated ADMIN session. A non-numeric event id returns 400.",
+        "description": "Requires an authenticated ADMIN session. A non-numeric event id returns 400. An APPROVED event with sold tickets (`ticketsSold > 0`) cannot be moved to REJECTED (409 EVENT_HAS_SALES).",
         "operationId": "setEventStatus",
         "security": [
           {
@@ -2501,6 +2655,16 @@
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
+          },
+          "409": {
+            "description": "EVENT_HAS_SALES (cannot unpublish an approved event that already has sold tickets)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -2585,6 +2749,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
           "408": {
             "$ref": "#/components/responses/Timeout"
           },
@@ -2646,6 +2813,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "408": {
             "$ref": "#/components/responses/Timeout"
@@ -2976,24 +3146,36 @@
       }
     },
     "/email-change": {
-      "get": {
+      "post": {
         "tags": [
           "Account"
         ],
         "summary": "Open an email-change link",
-        "description": "Target of both email-change links started by `PUT /users/{username}` with `new_email`:\n1. the **approval** link sent to the current address: emails the confirmation link to the new address (`step: approved`);\n2. the **confirmation** link sent to the new address: replaces the account email (`step: changed`). The account stays verified; log in with the new address from now on.\n\nWorks without a session (the link may be opened on any device), but a browser logged in to a **different** account is refused (403 WRONG_ACCOUNT). Links expire after 1 hour, and a used confirmation link stops working. Sign-up verification links are refused here, and email-change links are refused by GET /usersignup. Rate limited per IP (TOKEN_RATE_LIMIT_MAX, shared with the other link endpoints). Never cached.\n",
+        "description": "Completes one step of an email change started by `PUT /users/{username}` with `new_email`. Both email-change emails link to the frontend `/email-change` page (FRONTEND_URL), which shows a **Confirm** button that sends this POST with the token from the link:\n1. the **approval** link sent to the current address: emails the confirmation link to the new address (`step: approved`);\n2. the **confirmation** link sent to the new address: replaces the account email (`step: changed`). The account stays verified; log in with the new address from now on.\n\nIt changes state, so it is a POST (origin-checked: another website gets 403 INVALID_ORIGIN). `GET /email-change` answers 405, so mail scanners and link previews never trigger a step.\n\nWorks without a session (the link may be opened on any device), but a browser logged in to a **different** account is refused (403 WRONG_ACCOUNT). Links expire after 1 hour, and a used confirmation link stops working. Sign-up verification tokens are refused here, and email-change tokens are refused by POST /usersignup/verify. Unknown body fields return 400. Rate limited per IP (TOKEN_RATE_LIMIT_MAX, shared with the other link endpoints). Never cached.\n",
         "operationId": "confirmEmailChange",
-        "parameters": [
-          {
-            "name": "token",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Token from the email-change link"
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "description": "The `token` query parameter of the email-change link"
+                  }
+                }
+              },
+              "example": {
+                "token": "eyJhbGciOiJIUzI1NiJ9..."
+              }
+            }
           }
-        ],
+        },
         "responses": {
           "200": {
             "description": "Step completed",
@@ -3058,6 +3240,9 @@
                 }
               }
             }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "409": {
             "description": "The new address was registered by someone else before the confirmation",
@@ -3774,7 +3959,7 @@
         "type": "object",
         "additionalProperties": false,
         "minProperties": 1,
-        "description": "Any subset of the three changes (at least one). `current_password` is required for an email or password change, and is checked whenever it is sent. Unknown fields are rejected (400).",
+        "description": "Any subset of the three changes (at least one). `current_password` is required for every change (username, email or password) and is always checked: without it 400, wrong 403 INVALID_PASSWORD. Unknown fields are rejected (400).",
         "properties": {
           "new_username": {
             "type": "string",

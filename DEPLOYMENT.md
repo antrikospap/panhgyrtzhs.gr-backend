@@ -36,13 +36,11 @@ These are not configuration mistakes you can fix in the dashboard. Each one need
   - remove the plaintext `password` fields from `data/users.js` (keep them only in a gitignored file
     read by `scripts/hash-passwords.js`), and
   - regenerate `data/users_cred.js` with new strong passwords, or do not seed mock users in production.
-- [ ] **BLOCKER: email links open the API, not the frontend.** Verification, password reset and
-  email-change emails link to `<api-url>/usersignup?token=…`, `<api-url>/password-reset?token=…` and
-  `<api-url>/email-change?token=…`. Opening one in a browser shows raw JSON. The password reset link
-  only *checks* the token: choosing the new password needs a form that sends
-  `POST /password-reset/confirm`, so **password reset is unusable without a frontend page**. To do:
-  - build frontend pages for these three links that read `token` and call the API, and
-  - add a `FRONTEND_URL` setting so `config/auth.js` builds the links to those pages (code change).
+- [x] **Solved: email links open the frontend.** Every link opens a frontend page under
+  `FRONTEND_URL` (`/verify-email`, `/reset-password`, `/email-change`). The verification and
+  email-change pages show a **Confirm** button that sends `POST /usersignup/verify` /
+  `POST /email-change`; the old `GET` link URLs answer 405, so mail scanners never consume a token.
+  `FRONTEND_URL` is **required**: the server refuses to start without it (section 4).
 
 ---
 
@@ -109,6 +107,7 @@ value is missing or unsafe; section 9 lists the error messages.
 | `BETTER_AUTH_URL` | `<api-url>` (https, exactly the URL users' browsers use; update it when a custom domain is added) | Yes |
 | `TRUST_PROXY` | `1` (Render runs one proxy in front of the app; verify it in section 8) | Yes |
 | `TRUSTED_ORIGINS` | `<frontend-origin>`; comma-separate several, e.g. a custom domain and the onrender.com name | Yes |
+| `FRONTEND_URL` | `<frontend-url>` (https; the frontend's public base URL, with its sub-folder if any). Every email link opens one of its pages | Yes |
 | `CROSS_SITE_COOKIES` | `false` for setups A and B, `true` for setup C | Yes (explicit) |
 | `EMAIL_TRANSPORT` | `smtp` (only transport that delivers in production; see section 0) | Yes |
 | `SMTP_HOST` | Provider's SMTP host (never `sandbox.smtp.mailtrap.io`: refused in production) | With smtp |
@@ -210,6 +209,7 @@ The server stops at startup on unsafe settings. Find the message in Render's log
 | `TRUST_PROXY must be set in production` | Set `TRUST_PROXY=1` |
 | `TRUST_PROXY=true trusts any X-Forwarded-For` | Use `1`, never `true` |
 | `TRUSTED_ORIGINS must use https:// in production` / `without a path` / `wildcards` | Use exact https origins like `https://panhgyrtzhs.gr` |
+| `FRONTEND_URL is not set` / `FRONTEND_URL must use https:// in production` | Set the frontend's public https URL |
 | `CROSS_SITE_COOKIES=true requires TRUSTED_ORIGINS` | Add the frontend origin, or set `CROSS_SITE_COOKIES=false` |
 | `EMAIL_TRANSPORT="console" is not allowed in production` | Set `EMAIL_TRANSPORT=smtp` (or `disabled` while testing) |
 | `EMAIL_TRANSPORT=smtp requires these environment variables` | Set the listed SMTP variables |
@@ -232,7 +232,6 @@ The server stops at startup on unsafe settings. Find the message in Render's log
 
 - In-memory storage (users, sessions, events, rate limits): lost on restart, one instance only.
 - No HTTP email API transport yet: email needs SMTP, which free Render instances block.
-- Email links point to the API instead of frontend pages; no `FRONTEND_URL` setting yet.
 - No dedicated `/health` endpoint.
 - Existing users cannot apply as providers yet (only guests through `POST /providersignup`).
 - Uploaded verification documents are links (`verificationFiles`); there is no file upload storage.

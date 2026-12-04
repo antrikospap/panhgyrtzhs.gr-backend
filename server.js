@@ -1,7 +1,8 @@
 import 'dotenv/config';
 import app from './app.js';
 import { purgeExpiredAuthRecords, purgeUnverifiedAccounts } from './services/authService.js';
-import { AuthRules } from './config/constants.js';
+import { purgeExpiredReservations } from './services/userEventsService.js';
+import { AuthRules, ReservationRules } from './config/constants.js';
 import { createGracefulShutdown, registerProcessHandlers } from './utils/lifecycle.js';
 
 const PORT = process.env.PORT || 3000;
@@ -39,6 +40,26 @@ runAuthCleanup();
 const cleanupTimer = setInterval(runAuthCleanup, AuthRules.AUTH_CLEANUP_INTERVAL_MS);
 cleanupTimer.unref();
 
+/**
+ * Deletes lapsed (unpaid, expired) reservations every PURGE_INTERVAL_MS. They already hold no seats
+ * (services/userEventsService.js checks the expiry everywhere); this only frees the memory.
+ */
+function runReservationCleanup() {
+  try {
+    const deleted = purgeExpiredReservations();
+    if (deleted > 0) console.info(`[reservations] Deleted ${deleted} lapsed reservation(s).`);
+  } catch (error) {
+    console.error('[reservations] Lapsed-reservation cleanup failed:', error);
+  }
+}
+
+runReservationCleanup();
+const reservationTimer = setInterval(runReservationCleanup, ReservationRules.PURGE_INTERVAL_MS);
+reservationTimer.unref();
+
 // Graceful shutdown on SIGTERM/SIGINT, and a controlled exit on unexpected errors.
-const shutdown = createGracefulShutdown({ server, cleanup: [() => clearInterval(cleanupTimer)] });
+const shutdown = createGracefulShutdown({
+  server,
+  cleanup: [() => clearInterval(cleanupTimer), () => clearInterval(reservationTimer)],
+});
 registerProcessHandlers(shutdown);

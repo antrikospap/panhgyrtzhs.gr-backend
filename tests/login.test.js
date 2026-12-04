@@ -5,7 +5,7 @@
  *   - /users/:username is closed to the public for every HTTP method.
  * Run with: npm test
  */
-import { authDb, setMockUserPassword, sessionCookieForMockUser, startServer, apiClient, TEST_PASSWORD } from './helpers.js';
+import { authDb, openEmailLink, setMockUserPassword, sessionCookieForMockUser, startServer, apiClient, TEST_PASSWORD } from './helpers.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -86,7 +86,7 @@ describe('POST /login: accepted', () => {
 
     const mail = getDevOutbox().filter((m) => m.to === email).at(-1);
     const link = new URL(mail.text.match(/https?:\/\/\S+/)[0]);
-    assert.equal((await api(link.pathname + link.search)).status, 200);
+    assert.equal((await openEmailLink(api, link)).status, 200);
 
     const res = await login({ email, password });
     assert.equal(res.status, 303);
@@ -124,6 +124,19 @@ describe('POST /login: rejected (same standard message every time)', () => {
     assert.equal(res.status, 401);
     assert.deepEqual(await res.json(), STANDARD_REJECTION);
     assert.equal(sessionsOf(userId), 0);
+  });
+
+  it('refuses extra fields on /login, /password-reset, /password-reset/confirm, and /usersignup/resend-verification', async () => {
+    const cases = [
+      ['/login', { email: 'giannis.k@gmail.com', password: TEST_PASSWORD, role: 'ADMIN' }],
+      ['/password-reset', { email: 'giannis.k@gmail.com', extra: true }],
+      ['/password-reset/confirm', { token: 'abc', newPassword: 'NewPassword123!', admin: true }],
+      ['/usersignup/resend-verification', { email: 'giannis.k@gmail.com', extra: 1 }],
+    ];
+    for (const [path, body] of cases) {
+      const res = await api(path, { method: 'POST', body });
+      assert.equal(res.status, 400, path);
+    }
   });
 
   it('never creates a session for a banned account', () => {
@@ -267,7 +280,7 @@ describe('POST /logout', () => {
   });
 
   it('only accepts POST (no logout via a GET link)', async () => {
-    assert.equal((await api('/logout')).status, 404);
+    assert.equal((await api('/logout')).status, 405);
   });
 });
 

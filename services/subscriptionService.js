@@ -2,7 +2,10 @@ import { subscriptions } from '../data/subscriptions.js';
 import { users } from '../data/users.js';
 import { SubscriptionRules, UserRole } from '../config/constants.js';
 import { AppError } from '../middleware/errorHandler.js';
-import { getNextId, todayInGreece } from '../utils/helpers.js';
+import { todayInGreece } from '../utils/helpers.js';
+import { createIdSequence } from '../utils/ids.js';
+
+const nextSubscriptionId = createIdSequence(subscriptions);
 
 /**
  * Provider subscriptions (data/subscriptions.js). A provider has a history of subscriptions; the
@@ -42,6 +45,17 @@ function oneMonthAfter(isoDate) {
 }
 
 /**
+ * GET /providers/{providerid}/subscription: returns the provider's current subscription, or null.
+ * @param {number} providerId
+ * @returns {import('../data/subscriptions.js').Subscription|null}
+ * @throws {AppError} 404 not a provider
+ */
+export function getSubscription(providerId) {
+  assertProvider(providerId);
+  return currentSubscription(providerId) ?? null;
+}
+
+/**
  * POST /providers/{providerid}/subscription: pays for and starts a new monthly subscription.
  * @param {number} providerId
  * @param {string} paymentMethod - one of PaymentMethod (validated by the route)
@@ -56,7 +70,7 @@ export function createSubscription(providerId, paymentMethod) {
 
   const startDate = todayInGreece();
   const subscription = {
-    id: getNextId(subscriptions),
+    id: nextSubscriptionId(),
     providerId,
     isActive: true,
     startDate,

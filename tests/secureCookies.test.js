@@ -19,7 +19,8 @@ const SECRET = randomBytes(32).toString('base64');
 
 /** Runs `code` as an ES module in a fresh process with the given environment overrides. */
 function runWith(env, code) {
-  const childEnv = { ...process.env, BETTER_AUTH_SECRET: SECRET, ...env };
+  // FRONTEND_URL is required outside tests; an https:// one is valid in every environment.
+  const childEnv = { ...process.env, BETTER_AUTH_SECRET: SECRET, FRONTEND_URL: 'https://panhgyrtzhs.gr', ...env };
   for (const [key, value] of Object.entries(env)) if (value === undefined) delete childEnv[key];
   return spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: projectRoot, env: childEnv, encoding: 'utf-8' });
 }

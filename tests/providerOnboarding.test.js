@@ -6,7 +6,7 @@
  *   - PUT  /providers/registration-requests/{id}/status     admin approves (role -> PROVIDER) or rejects
  * Run with: npm test
  */
-import { authDb, sessionCookieForMockUser, startServer, apiClient } from './helpers.js';
+import { authDb, linkOf, openEmailLink, sessionCookieForMockUser, startServer, apiClient } from './helpers.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -23,10 +23,8 @@ let admin;
 let normalUser;
 
 const lastMail = (to, subjectStart) => getDevOutbox().filter((m) => m.to === to && m.subject.startsWith(subjectStart)).at(-1);
-const linkPath = (mail) => {
-  const url = new URL(mail.text.match(/https?:\/\/\S+/)[0]);
-  return `${url.pathname}${url.search}`;
-};
+/** Opens the (only) link of an email the way its frontend page does (see openEmailLink). */
+const open = (mail) => openEmailLink(api, linkOf(mail));
 const accountByEmail = (email) => authDb.user.find((u) => u.email === email);
 const requestByEmail = (email) => registrationRequests.find((r) => r.email === email);
 
@@ -58,7 +56,7 @@ const login = (email) =>
 async function verifiedApplicant(overrides) {
   const body = application(overrides);
   assert.equal((await apply(body)).status, 201);
-  assert.equal((await api(linkPath(lastMail(body.email, 'Verify')))).status, 200, 'email verified');
+  assert.equal((await open(lastMail(body.email, 'Verify'))).status, 200, 'email verified');
   return { request: requestByEmail(body.email), account: accountByEmail(body.email), body };
 }
 
@@ -149,7 +147,7 @@ describe('PUT /providers/registration-requests/{id}/status', () => {
     assert.equal(early.status, 409);
     assert.equal((await early.json()).error, 'EMAIL_NOT_VERIFIED');
 
-    assert.equal((await api(linkPath(lastMail(body.email, 'Verify')))).status, 200);
+    assert.equal((await open(lastMail(body.email, 'Verify'))).status, 200);
     const beforeApproval = await login(body.email);
     assert.match(beforeApproval.headers.get('location'), /^\/users\//, 'a normal user until approved');
     const cookie = beforeApproval.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
@@ -240,6 +238,24 @@ describe('admin review routes', () => {
 });
 
 describe('withdrawal', () => {
+  it("never withdraws a pending application when someone signs up again with the applicant's email", async () => {
+    const email = 'kept-applicant@example.gr';
+    assert.equal((await apply(application({ email, organization: 'Kept Org' }))).status, 201);
+    const request = requestByEmail(email);
+    const account = accountByEmail(email);
+    assert.equal(request.status, 'PENDING');
+
+    // A second application and a plain user sign-up with the same (still unverified) email.
+    assert.equal((await apply(application({ email, organization: 'Interloper Org' }))).status, 201);
+    const userSignUp = await api('/usersignup', { method: 'POST', body: { username: 'kept_interloper', email, password: PASSWORD } });
+    assert.equal(userSignUp.status, 201);
+
+    assert.equal(accountByEmail(email).id, account.id, 'the applicant account is untouched');
+    assert.equal(requestByEmail(email), request, 'the same request is still there');
+    assert.equal(request.status, 'PENDING');
+    assert.equal(registrationRequests.filter((r) => r.email === email).length, 1, 'no second request');
+  });
+
   it('withdraws the PENDING request when the unverified applicant is purged', async () => {
     assert.equal((await apply(application({ email: 'never-verified@example.gr', organization: 'Ghost Org' }))).status, 201);
     assert.ok(requestByEmail('never-verified@example.gr'));

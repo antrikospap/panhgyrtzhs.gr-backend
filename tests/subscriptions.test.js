@@ -98,4 +98,12 @@ describe('PUT /providers/:providerid/subscription', () => {
     assert.equal(current(6).isActive, false);
     assert.equal((await api('/providers/2/subscription', { method: 'PUT', cookie: admin, body: { isActive: false } })).status, 404);
   });
+
+  it('GET /providers/:providerid/subscription returns the current subscription', async () => {
+    const res = await api('/providers/7/subscription', { cookie: provider7 });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.data.providerId, 7);
+    assert.equal(body.data.isActive, true);
+  });
 });

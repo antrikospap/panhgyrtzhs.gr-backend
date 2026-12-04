@@ -3,7 +3,7 @@ const SENSITIVE_QUERY_PARAMS = ['token'];
 
 /**
  * Returns the request URL with the values of sensitive query parameters replaced by "[REDACTED]".
- * @param {string} originalUrl - e.g. "/usersignup?token=eyJ..."
+ * @param {string} originalUrl - e.g. "/password-reset?token=eyJ..."
  * @returns {string}
  */
 function redactUrl(originalUrl) {

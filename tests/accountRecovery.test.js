@@ -1,11 +1,12 @@
 /**
  * Tests for account pre-hijacking protection (H1):
- *   - signing up again with a still-unverified email replaces the pending account;
+ *   - signing up again with a registered email (verified OR still pending) never replaces or cancels
+ *     the existing account: same response, the owner is emailed a notice (never a verification link);
  *   - password reset by email lets the inbox owner reclaim an account (sessions revoked, email verified);
  *   - unverified accounts are purged after 24 hours.
  * Run with: npm test
  */
-import { authDb, startServer, apiClient } from './helpers.js';
+import { authDb, openEmailLink, startServer, apiClient } from './helpers.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -26,7 +27,6 @@ const login = (email, password) =>
 const cookieFrom = (res) => res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
 const mails = (to, subjectStart) => getDevOutbox().filter((m) => m.to === to && m.subject.startsWith(subjectStart));
 const linkIn = (mail) => new URL(mail.text.match(/https?:\/\/\S+/)[0]);
-const pathOf = (url) => url.pathname + url.search;
 const signUp = (username, email, password) => api('/usersignup', { method: 'POST', body: { username, email, password } });
 
 before(async () => {
@@ -36,35 +36,76 @@ before(async () => {
 
 after(() => server.close());
 
-describe('sign-up over a still-unverified account (pre-hijacking)', () => {
-  const VICTIM = 'victim.one@example.gr';
+/** The parts of a sign-up response that must not depend on whether the email is registered. */
+const shape = async (res) => {
+  const body = await res.json();
+  return { status: res.status, success: body.success, error: body.error, message: body.message, keys: Object.keys(body.data ?? {}).sort() };
+};
 
-  it("replaces the attacker's pending account with the real owner's sign-up", async () => {
-    assert.equal((await signUp('fake_victim', VICTIM, 'Attacker-Knows-1')).status, 201);
-    const attackerLink = linkIn(mails(VICTIM, 'Verify').at(-1));
+describe('sign-up with the email of a still-unverified account', () => {
+  const OWNER = 'pending.owner@example.gr';
 
-    assert.equal((await signUp('real_victim', VICTIM, 'Victim-Own-Pass1')).status, 201);
-    const pending = authDb.user.filter((u) => u.email === VICTIM);
-    assert.equal(pending.length, 1);
-    assert.equal(pending[0].username, 'real_victim');
-    assert.equal(users.some((u) => u.username === 'fake_victim'), false, 'attacker profile removed');
-    assert.equal(authDb.user.some((u) => u.username === 'fake_victim'), false, 'username freed');
+  it("never cancels someone's pending sign-up: the first account and its link keep working", async () => {
+    const first = await signUp('real_owner', OWNER, 'Owner-Own-Pass1');
+    assert.equal(first.status, 201);
+    const ownerLink = linkIn(mails(OWNER, 'Verify').at(-1));
+    const before = authDb.user.find((u) => u.email === OWNER);
 
-    assert.equal((await api(pathOf(attackerLink))).status, 400, "attacker's verification link is dead");
-    assert.equal((await api(pathOf(linkIn(mails(VICTIM, 'Verify').at(-1))))).status, 200);
+    const second = await signUp('interloper', OWNER, 'Other-Pass-123');
+    assert.deepEqual(await shape(second), await shape(first), 'identical response: nothing reveals the pending account');
 
-    assert.equal((await login(VICTIM, 'Attacker-Knows-1')).status, 401);
-    assert.equal((await login(VICTIM, 'Victim-Own-Pass1')).status, 303);
+    const accounts = authDb.user.filter((u) => u.email === OWNER);
+    assert.equal(accounts.length, 1, 'no second account');
+    assert.equal(accounts[0].id, before.id, 'the same account, not a replacement');
+    assert.equal(accounts[0].username, 'real_owner');
+    assert.equal(authDb.user.some((u) => u.username === 'interloper'), false, 'the second username was never taken');
+    assert.equal(users.some((u) => u.username === 'interloper'), false);
+    assert.equal(mails(OWNER, 'Verify').length, 1, 'no new verification link was sent');
+
+    assert.equal((await openEmailLink(api, ownerLink)).status, 200, "the owner's verification link still works");
+    assert.equal((await login(OWNER, 'Owner-Own-Pass1')).status, 303);
+    assert.equal((await login(OWNER, 'Other-Pass-123')).status, 401);
   });
 
-  it('never replaces a VERIFIED account (same anti-enumeration response, notice email instead)', async () => {
-    const before = authDb.user.find((u) => u.email === VICTIM);
-    const res = await signUp('someone_else', VICTIM, 'Another-Pass-1');
+  it('emails the owner a pending-sign-up notice that carries no link', async () => {
+    const email = 'notice.owner@example.gr';
+    await signUp('notice_owner', email, 'Owner-Own-Pass2');
+    await signUp('notice_other', email, 'Other-Pass-456');
+    await new Promise((resolve) => setTimeout(resolve, 50)); // the notice is sent without being awaited
+
+    const notice = mails(email, 'Pending sign-up').at(-1);
+    assert.ok(notice, 'the owner is told');
+    assert.doesNotMatch(notice.text, /https?:\/\//, 'never a verification link (it would activate the pending account)');
+    assert.match(notice.text, /Forgot password/);
+    assert.equal(mails(email, 'Sign-up attempt').length, 0, 'the verified-account notice is not used');
+  });
+
+  it("lets the inbox owner claim an address someone else pre-registered, by password reset", async () => {
+    const VICTIM = 'victim.one@example.gr';
+    assert.equal((await signUp('fake_victim', VICTIM, 'Attacker-Knows-1')).status, 201);
+    assert.equal((await signUp('real_victim', VICTIM, 'Victim-Own-Pass1')).status, 201);
+    assert.equal(authDb.user.find((u) => u.email === VICTIM).username, 'fake_victim', 'nothing was replaced');
+
+    await api('/password-reset', { method: 'POST', body: { email: VICTIM } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const token = linkIn(mails(VICTIM, 'Reset').at(-1)).searchParams.get('token');
+    assert.equal((await api('/password-reset/confirm', { method: 'POST', body: { token, newPassword: 'Victim-Own-Pass1' } })).status, 200);
+
+    assert.equal(authDb.user.find((u) => u.email === VICTIM).emailVerified, true, 'the reset verified the address');
+    assert.equal((await login(VICTIM, 'Victim-Own-Pass1')).status, 303, 'the owner logs in with their own password');
+    assert.equal((await login(VICTIM, 'Attacker-Knows-1')).status, 401, "the pre-registered password is useless");
+  });
+
+  it('never replaces a VERIFIED account either (same response, the verified-account notice)', async () => {
+    const before = authDb.user.find((u) => u.email === OWNER);
+    assert.equal(before.emailVerified, true);
+    const res = await signUp('someone_else', OWNER, 'Another-Pass-1');
     assert.equal(res.status, 201);
-    const after = authDb.user.find((u) => u.email === VICTIM);
+    const after = authDb.user.find((u) => u.email === OWNER);
     assert.equal(after.id, before.id);
-    assert.equal(after.username, 'real_victim');
-    assert.ok(mails(VICTIM, 'Sign-up attempt').length >= 1);
+    assert.equal(after.username, 'real_owner');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(mails(OWNER, 'Sign-up attempt').length >= 1);
   });
 });
 
@@ -75,7 +116,7 @@ describe('password reset', () => {
   before(async () => {
     // Worst case: the owner clicked the attacker's link, so the attacker's account is verified and logged in.
     await signUp('victim_two', OWNER, 'Attacker-Knows-2');
-    await api(pathOf(linkIn(mails(OWNER, 'Verify').at(-1))));
+    await openEmailLink(api, linkIn(mails(OWNER, 'Verify').at(-1)));
     attackerCookie = cookieFrom(await login(OWNER, 'Attacker-Knows-2'));
     assert.equal((await api('/users/victim_two', { cookie: attackerCookie })).status, 200);
   });
@@ -96,10 +137,10 @@ describe('password reset', () => {
     assert.equal(mails('nobody.here@example.gr', 'Reset').length, 0);
   });
 
-  it('emails a link to GET /password-reset that validates the token', async () => {
+  it('emails a link to the frontend /reset-password page, whose check (GET /password-reset) validates the token', async () => {
     const link = linkIn(mails(OWNER, 'Reset').at(-1));
-    assert.equal(link.pathname, '/password-reset');
-    const res = await api(pathOf(link));
+    assert.equal(link.pathname, '/reset-password');
+    const res = await openEmailLink(api, link);
     assert.equal(res.status, 200);
     assert.equal((await res.json()).data.tokenValid, true);
     assert.equal((await api('/password-reset?token=forged-token')).status, 400);

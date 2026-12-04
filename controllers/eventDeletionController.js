@@ -3,12 +3,6 @@ import { successResponse } from '../utils/responses.js';
 import * as eventDeletionService from '../services/eventDeletionService.js';
 import { ApprovalStatus } from '../config/constants.js';
 
-/** DELETE /providers/{providerid}/events/{eventid} — delete an event (published events need a request). */
-export const deleteProviderEvent = asyncHandler(async (req, res) => {
-  eventDeletionService.deleteProviderEvent(Number(req.params.providerid), Number(req.params.eventid), req.user);
-  res.status(200).json(successResponse(null, 'Event deleted.'));
-});
-
 /** POST /providers/{providerid}/events/{eventid}/deletion-request(s) — ask the admins to delete a published event. */
 export const requestEventDeletion = asyncHandler(async (req, res) => {
   const request = eventDeletionService.requestEventDeletion(

@@ -55,7 +55,7 @@ export const compressResponses = compression({
  */
 export const apiLimiter = rateLimit({
   windowMs: envInt('RATE_LIMIT_WINDOW_MS', FIFTEEN_MINUTES),
-  limit: envInt('RATE_LIMIT_MAX', 100),
+  limit: envInt('RATE_LIMIT_MAX', 300),
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   handler: rateLimitHandler('Too many requests, please try again later.'),
