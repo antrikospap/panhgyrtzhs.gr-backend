@@ -166,6 +166,47 @@
         ]
       }
     },
+    "/images/events/{filename}": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Get a locally hosted event image",
+        "description": "Static files from `public/images/events/`. Events whose `imgEvent` is a local `/images/events/<filename>` path are shown with this URL, prefixed by the API's base URL. Public (no session), cacheable for 1 day, sent with `Cross-Origin-Resource-Policy: cross-origin` so the frontend on another origin can display it. Counts towards the global API rate limit.\n",
+        "operationId": "getEventImage",
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "example": "101.jpg"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image file.",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image (NOT_FOUND)."
+          },
+          "429": {
+            "description": "Global API rate limit exceeded."
+          }
+        }
+      }
+    },
     "/best-events": {
       "get": {
         "tags": [
@@ -3450,8 +3491,9 @@
           },
           "imgEvent": {
             "type": "string",
-            "format": "uri",
-            "description": "URL pointing to the event image"
+            "format": "uri-reference",
+            "description": "Event image: an https:// URL, or a local path /images/events/<filename> served by this API",
+            "example": "/images/events/101.jpg"
           },
           "location": {
             "type": "string"
@@ -3517,7 +3559,8 @@
           },
           "imgEvent": {
             "type": "string",
-            "format": "uri",
+            "format": "uri-reference",
+            "description": "An https:// URL, or a local path /images/events/<filename> (letters, digits, dot, underscore, hyphen; no \"..\")",
             "example": "https://example.com/image.jpg"
           },
           "location": {
