@@ -36,6 +36,30 @@ export const EventRules = Object.freeze({
   DESCRIPTION_MAX_LENGTH: 2000,
 });
 
+/** Limits for uploaded event banner images (POST /providers/{providerid}/event-images). */
+export const EventImageRules = Object.freeze({
+  MAX_FILE_SIZE_BYTES: 5 * 1024 * 1024, // 5 MB
+  MAX_WIDTH: 1600,
+  MAX_HEIGHT: 1200,
+  WEBP_QUALITY: 82,
+  ALLOWED_MIME_TYPES: Object.freeze(['image/jpeg', 'image/png', 'image/webp']),
+  ALLOWED_SHARP_FORMATS: Object.freeze(['jpeg', 'png', 'webp']),
+});
+
+/**
+ * Reservations are temporary seat holds that must be paid (POST .../payment) to become tickets.
+ *   MAX_TICKETS_PER_USER - tickets one user may reserve or buy for one event (one reservation or
+ *                          payment per user per event, so this caps each request).
+ *   RESERVATION_TTL_MS   - an unpaid reservation lapses this long after it is made, or when the event
+ *                          starts if that is sooner; a lapsed one frees its seats.
+ *   PURGE_INTERVAL_MS    - how often server.js deletes lapsed reservations.
+ */
+export const ReservationRules = Object.freeze({
+  MAX_TICKETS_PER_USER: 10,
+  RESERVATION_TTL_MS: 48 * 60 * 60 * 1000,
+  PURGE_INTERVAL_MS: 15 * 60 * 1000,
+});
+
 /** Provider subscription plan (one plan, billed monthly). */
 export const SubscriptionRules = Object.freeze({
   PRICE_PER_MONTH: 9.99,

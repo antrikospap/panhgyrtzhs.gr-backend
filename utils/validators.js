@@ -1,6 +1,15 @@
 import { AuthRules, ProviderRegistrationRules } from '../config/constants.js';
 
 /**
+ * Checks whether a value is a safe local event image path under /images/events/ (no traversal).
+ * @param {*} value
+ * @returns {boolean}
+ */
+export function isLocalEventImagePath(value) {
+  return typeof value === 'string' && !value.includes('..') && /^\/images\/events\/[a-zA-Z0-9._-]+$/.test(value);
+}
+
+/**
  * Checks whether a value is a non-empty string.
  * @param {*} value
  * @returns {boolean}
@@ -43,6 +52,27 @@ export function isNonNegativeAmountString(value) {
  */
 export function isNonNegativeNumber(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+/**
+ * Checks whether a value is a JSON number holding a positive safe integer (e.g. a body field
+ * `"eventId": 101`). Strings such as "101" are refused: request bodies are JSON, so ids are numbers.
+ * @param {*} value
+ * @returns {boolean}
+ */
+export function isPositiveInteger(value) {
+  return Number.isSafeInteger(value) && value >= 1;
+}
+
+/**
+ * Returns a validator accepting a JSON integer from `min` to `max` (both included),
+ * e.g. a rating of 1-5 or a number of tickets.
+ * @param {number} min
+ * @param {number} max
+ * @returns {(value: *) => boolean}
+ */
+export function isIntegerBetween(min, max) {
+  return (value) => Number.isSafeInteger(value) && value >= min && value <= max;
 }
 
 /**

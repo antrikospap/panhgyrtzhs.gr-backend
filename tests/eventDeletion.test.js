@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 
 const { events } = await import('../data/events.js');
 const { eventDeletionRequests } = await import('../data/eventDeletionRequests.js');
+const { reservations } = await import('../data/reservations.js');
 
 const eventById = (id) => events.find((e) => e.eventID === id);
 
@@ -74,10 +75,21 @@ describe('DELETE /providers/:providerid/events/:eventid', () => {
     assert.equal(eventById(107), undefined);
   });
 
-  it('lets a provider delete their own REJECTED event directly', async () => {
-    const res = await api('/providers/9/events/108', { method: 'DELETE', cookie: provider9 });
+  it('lets a provider delete their own REJECTED event directly (when it has no sales)', async () => {
+    const rejectedNoSales = { ...eventById(108), eventID: 9602, ticketsSold: 0 };
+    events.push(rejectedNoSales);
+    const res = await api('/providers/9/events/9602', { method: 'DELETE', cookie: provider9 });
     assert.equal(res.status, 200);
-    assert.equal(eventById(108), undefined);
+    assert.equal(eventById(9602), undefined);
+  });
+
+  it('refuses direct delete by provider when a non-approved event has sold tickets (409)', async () => {
+    const soldPending = { ...eventById(106), eventID: 9601, status: 'PENDING', ticketsSold: 2 };
+    events.push(soldPending);
+    const res = await api('/providers/7/events/9601', { method: 'DELETE', cookie: provider7 });
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error, 'DELETION_REQUEST_REQUIRED');
+    assert.ok(eventById(9601), 'event with sales is not deleted');
   });
 });
 
@@ -159,6 +171,31 @@ describe('admin review: /events/deletion-requests', () => {
     assert.equal(review.activity.reservations, 1);
     assert.equal(review.activity.payments, 1);
     assert.equal(review.activity.revenue, 16);
+  });
+
+  it('ignores lapsed reservations in event activity', async () => {
+    const req = requestFor(110);
+    const beforeRes = await api(`/events/deletion-requests/${req.id}`, { cookie: admin });
+    const before = (await beforeRes.json()).data.activity;
+
+    const lapsed = {
+      id: 99001,
+      userId: 3,
+      eventId: 110,
+      numberOfTickets: 4,
+      reservedAt: new Date(Date.now() - 50 * 3600 * 1000).toISOString(),
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+    reservations.push(lapsed);
+    try {
+      const afterRes = await api(`/events/deletion-requests/${req.id}`, { cookie: admin });
+      const after = (await afterRes.json()).data.activity;
+      assert.equal(after.reservations, before.reservations);
+      assert.equal(after.reservedTickets, before.reservedTickets);
+    } finally {
+      const idx = reservations.indexOf(lapsed);
+      if (idx !== -1) reservations.splice(idx, 1);
+    }
   });
 
   it('returns one request by id, 404 for unknown ids and 400 for bad filters', async () => {

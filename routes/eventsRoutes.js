@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import * as eventsController from '../controllers/eventsController.js';
 import * as eventDeletionController from '../controllers/eventDeletionController.js';
-import { validate } from '../middleware/validation.js';
-import { requireAuth, requireRole, optionalAuth } from '../middleware/auth.js';
+import { rejectUnknownFields, validate } from '../middleware/validation.js';
+import { requireAuth, requireRole, optionalAuth, methodNotAllowed } from '../middleware/auth.js';
 import {
   isNonNegativeAmountString,
   isPositiveIntegerString,
@@ -29,13 +29,14 @@ const router = Router();
  */
 router.get(
   '/events',
+  rejectUnknownFields('query', ['location', 'date', 'category', 'maxPrice']),
   validate('query', {
     location: {
       required: true,
       validator: isTextUpTo(EventSearchRules.LOCATION_MAX_LENGTH),
       message: `Location is required (at most ${EventSearchRules.LOCATION_MAX_LENGTH} characters).`,
     },
-    date: { required: true, validator: isValidDateString, message: 'A valid calendar date (YYYY-MM-DD) is required.' },
+    date: { required: false, validator: isValidDateString, message: 'A valid calendar date (YYYY-MM-DD) is required.' },
     category: {
       required: false,
       validator: (value) => isValidEnumValue(value, EventCategory),
@@ -49,6 +50,7 @@ router.get(
   }),
   eventsController.getEvents,
 );
+router.all('/events', methodNotAllowed('GET', 'HEAD'));
 
 router.get('/events/pending', ...adminOnly, eventsController.getPendingEvents);
 
@@ -82,6 +84,7 @@ router.put(
   validate('params', {
     requestid: { required: true, validator: isPositiveIntegerString, message: '"requestid" must be a positive integer.' },
   }),
+  rejectUnknownFields('body', ['status', 'adminNote']),
   validate('body', {
     status: {
       required: true,
@@ -104,22 +107,33 @@ router.get(
   eventsController.getEventById,
 );
 
-router.get('/best-events', eventsController.getBestEvents);
+router.get(
+  '/best-events',
+  rejectUnknownFields('query', ['period']),
+  validate('query', {
+    period: { required: false, validator: (value) => value === 'week', message: 'period must be "week".' },
+  }),
+  eventsController.getBestEvents,
+);
+router.all('/best-events', methodNotAllowed('GET', 'HEAD'));
 
 router.get('/recommendations/events', eventsController.getRecommendedEvents);
+router.all('/recommendations/events', methodNotAllowed('GET', 'HEAD'));
 
 router.put(
   '/events/:eventid/status',
   ...adminOnly,
   validate('params', eventIdParam),
+  rejectUnknownFields('body', ['status']),
   validate('body', {
     status: {
       required: true,
-      validator: (value) => isValidEnumValue(value, ApprovalStatus),
-      message: 'Status must be one of PENDING, APPROVED, REJECTED.',
+      validator: (value) => value === ApprovalStatus.APPROVED || value === ApprovalStatus.REJECTED,
+      message: 'Status must be APPROVED or REJECTED.',
     },
   }),
   eventsController.setEventStatus,
 );
+router.all('/events/:eventid/status', methodNotAllowed('PUT'));
 
 export default router;

@@ -73,8 +73,9 @@ export const resendVerificationEmail = asyncHandler(async (req, res) => {
     );
 });
 
-/** GET /usersignup?token=... — verify the email address from the verification link. */
+/** POST /usersignup/verify { token } — verify the email address (sent by the frontend's /verify-email page). */
 export const verifyEmail = asyncHandler(async (req, res) => {
-  const result = await authService.verifyEmail(req.query.token, req.headers);
+  const result = await authService.verifyEmail(req.body.token, req.headers);
+  res.set('Cache-Control', 'no-store');
   res.status(200).json(successResponse(result, 'Email verified. You can now log in.'));
 });

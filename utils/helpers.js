@@ -1,16 +1,3 @@
-import { AppError } from '../middleware/errorHandler.js';
-
-/**
- * Computes the next sequential integer id for a mock-data collection.
- * @param {Array<Object>} collection - array of objects with a numeric id-like field
- * @param {string} [idField='id'] - the name of the id field (e.g. "eventID")
- * @returns {number}
- */
-export function getNextId(collection, idField = 'id') {
-  if (collection.length === 0) return 1;
-  return Math.max(...collection.map((item) => item[idField])) + 1;
-}
-
 const athensDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Athens' });
 
 /**
@@ -21,16 +8,43 @@ export function todayInGreece() {
   return athensDate.format(new Date());
 }
 
+const athensParts = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Europe/Athens',
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
 /**
- * Placeholder route handler for documented endpoints that are not implemented yet.
- * Responds 501 NOT_IMPLEMENTED through the error handler.
- * @param {string} feature - human-readable name, e.g. "Account update"
- * @returns {import('express').RequestHandler}
+ * How far Greek wall-clock time is ahead of UTC at a given instant (+2 h in winter, +3 h in summer).
+ * @param {number} instantMs
+ * @returns {number} milliseconds
  */
-export function notImplemented(feature) {
-  return (req, res, next) => {
-    next(new AppError(`${feature} is not implemented yet.`, 501, 'NOT_IMPLEMENTED'));
-  };
+function athensOffsetMs(instantMs) {
+  const p = Object.fromEntries(athensParts.formatToParts(new Date(instantMs)).map((part) => [part.type, part.value]));
+  const wallAsUtc = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute), Number(p.second));
+  return wallAsUtc - Math.floor(instantMs / 1000) * 1000;
+}
+
+/**
+ * The instant an event starts, from its Greek local date and time (event dates are local to Greece).
+ * @example eventStartsAt('2026-07-15', '20:30') // 2026-07-15T17:30:00.000Z (summer time, UTC+3)
+ * @param {string} date - YYYY-MM-DD
+ * @param {string} [time='00:00'] - HH:MM, 24-hour
+ * @returns {Date}
+ */
+export function eventStartsAt(date, time = '00:00') {
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = time.split(':').map(Number);
+  const wall = Date.UTC(year, month - 1, day, hour, minute);
+  // Two passes settle the offset also on the days the clocks change.
+  let instant = wall - athensOffsetMs(wall);
+  instant = wall - athensOffsetMs(instant);
+  return new Date(instant);
 }
 
 /**

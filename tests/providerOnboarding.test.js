@@ -6,7 +6,7 @@
  *   - PUT  /providers/registration-requests/{id}/status     admin approves (role -> PROVIDER) or rejects
  * Run with: npm test
  */
-import { authDb, sessionCookieForMockUser, startServer, apiClient } from './helpers.js';
+import { authDb, linkOf, openEmailLink, sessionCookieForMockUser, startServer, apiClient } from './helpers.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -14,6 +14,8 @@ const { getDevOutbox } = await import('../services/emailService.js');
 const { users } = await import('../data/users.js');
 const { registrationRequests } = await import('../data/registrationRequests.js');
 const { purgeUnverifiedAccounts } = await import('../services/authService.js');
+const { auth } = await import('../config/auth.js');
+const { reviewRegistrationRequest, submitProviderSignup } = await import('../services/providerRegistrationService.js');
 
 const PASSWORD = 'Provider-Passw0rd!';
 
@@ -23,10 +25,8 @@ let admin;
 let normalUser;
 
 const lastMail = (to, subjectStart) => getDevOutbox().filter((m) => m.to === to && m.subject.startsWith(subjectStart)).at(-1);
-const linkPath = (mail) => {
-  const url = new URL(mail.text.match(/https?:\/\/\S+/)[0]);
-  return `${url.pathname}${url.search}`;
-};
+/** Opens the (only) link of an email the way its frontend page does (see openEmailLink). */
+const open = (mail) => openEmailLink(api, linkOf(mail));
 const accountByEmail = (email) => authDb.user.find((u) => u.email === email);
 const requestByEmail = (email) => registrationRequests.find((r) => r.email === email);
 
@@ -58,7 +58,7 @@ const login = (email) =>
 async function verifiedApplicant(overrides) {
   const body = application(overrides);
   assert.equal((await apply(body)).status, 201);
-  assert.equal((await api(linkPath(lastMail(body.email, 'Verify')))).status, 200, 'email verified');
+  assert.equal((await open(lastMail(body.email, 'Verify'))).status, 200, 'email verified');
   return { request: requestByEmail(body.email), account: accountByEmail(body.email), body };
 }
 
@@ -149,7 +149,7 @@ describe('PUT /providers/registration-requests/{id}/status', () => {
     assert.equal(early.status, 409);
     assert.equal((await early.json()).error, 'EMAIL_NOT_VERIFIED');
 
-    assert.equal((await api(linkPath(lastMail(body.email, 'Verify')))).status, 200);
+    assert.equal((await open(lastMail(body.email, 'Verify'))).status, 200);
     const beforeApproval = await login(body.email);
     assert.match(beforeApproval.headers.get('location'), /^\/users\//, 'a normal user until approved');
     const cookie = beforeApproval.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
@@ -240,6 +240,24 @@ describe('admin review routes', () => {
 });
 
 describe('withdrawal', () => {
+  it("never withdraws a pending application when someone signs up again with the applicant's email", async () => {
+    const email = 'kept-applicant@example.gr';
+    assert.equal((await apply(application({ email, organization: 'Kept Org' }))).status, 201);
+    const request = requestByEmail(email);
+    const account = accountByEmail(email);
+    assert.equal(request.status, 'PENDING');
+
+    // A second application and a plain user sign-up with the same (still unverified) email.
+    assert.equal((await apply(application({ email, organization: 'Interloper Org' }))).status, 201);
+    const userSignUp = await api('/usersignup', { method: 'POST', body: { username: 'kept_interloper', email, password: PASSWORD } });
+    assert.equal(userSignUp.status, 201);
+
+    assert.equal(accountByEmail(email).id, account.id, 'the applicant account is untouched');
+    assert.equal(requestByEmail(email), request, 'the same request is still there');
+    assert.equal(request.status, 'PENDING');
+    assert.equal(registrationRequests.filter((r) => r.email === email).length, 1, 'no second request');
+  });
+
   it('withdraws the PENDING request when the unverified applicant is purged', async () => {
     assert.equal((await apply(application({ email: 'never-verified@example.gr', organization: 'Ghost Org' }))).status, 201);
     assert.ok(requestByEmail('never-verified@example.gr'));
@@ -248,5 +266,90 @@ describe('withdrawal', () => {
     assert.ok((await purgeUnverifiedAccounts()) >= 1);
     assert.equal(accountByEmail('never-verified@example.gr'), undefined);
     assert.equal(requestByEmail('never-verified@example.gr'), undefined, 'request withdrawn by the delete hook');
+  });
+});
+
+describe('providerRegistrationService edge cases', () => {
+  it('falls back to "Document N" when a document URL has malformed percent-encoding or no filename', async () => {
+    const email = 'doc-fallback@example.gr';
+    const res = await apply(application({
+      email,
+      organization: 'Doc Fallback Org',
+      verificationFiles: ['https://docs.example.gr/bad%E0%A4%A.pdf', 'https://docs.example.gr/'],
+    }));
+    assert.equal(res.status, 201);
+
+    const request = requestByEmail(email);
+    const docs = (await (await api(`/providers/registration-requests/${request.id}/documents`, { cookie: admin })).json()).data;
+    assert.deepEqual(docs.map((d) => d.name), ['Document 1', 'Document 2']);
+  });
+
+  it('retries the next username candidate on a race-condition USERNAME_IS_ALREADY_TAKEN error', async (t) => {
+    const now = new Date();
+    authDb.user.push({
+      id: '9801',
+      name: 'Race Holder',
+      email: 'race-holder@example.gr',
+      emailVerified: true,
+      image: null,
+      username: 'race_org',
+      displayUsername: 'race_org',
+      role: 'USER',
+      isBanned: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const context = await auth.$context;
+    const originalFindOne = context.adapter.findOne.bind(context.adapter);
+    let fakedOnce = false;
+    t.mock.method(context.adapter, 'findOne', async (query) => {
+      if (!fakedOnce && query?.model === 'user' && query?.where?.[0]?.field === 'username' && query.where[0].value === 'race_org') {
+        fakedOnce = true;
+        return null;
+      }
+      return originalFindOne(query);
+    });
+
+    const result = await submitProviderSignup(application({
+      email: 'race-retry@example.gr',
+      organization: 'Race Org',
+    }));
+    assert.deepEqual(result, { email: 'race-retry@example.gr', status: 'PENDING' });
+    assert.equal(accountByEmail('race-retry@example.gr')?.username, 'race_org_2');
+  });
+
+  it('rethrows non-username-collision errors from registerAccount', async () => {
+    await assert.rejects(
+      () => submitProviderSignup(application({
+        email: 'short-pw@example.gr',
+        organization: 'Short Pw Org',
+        password: '123',
+      })),
+    );
+  });
+
+  it('throws 409 USERNAME_UNAVAILABLE when every generated username candidate is taken', async (t) => {
+    const context = await auth.$context;
+    t.mock.method(context.adapter, 'findOne', async () => ({ id: 'taken' }));
+
+    await assert.rejects(
+      () => submitProviderSignup(application({
+        email: 'exhausted@example.gr',
+        organization: 'Exhausted Org',
+      })),
+      (err) => err.statusCode === 409 && err.code === 'USERNAME_UNAVAILABLE',
+    );
+  });
+
+  it('rejects invalid review statuses when reviewRegistrationRequest is called directly', async () => {
+    const email = 'direct-review@example.gr';
+    assert.equal((await apply(application({ email, organization: 'Direct Review Org' }))).status, 201);
+    const request = requestByEmail(email);
+
+    await assert.rejects(
+      () => reviewRegistrationRequest(request.id, { status: 'PENDING' }, { id: 1 }),
+      (err) => err.statusCode === 400 && err.code === 'VALIDATION_ERROR',
+    );
   });
 });

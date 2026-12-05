@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 
 const { isValidDateString, isNonNegativeAmountString } = await import('../utils/validators.js');
 const { EventCategory } = await import('../config/constants.js');
+const { events } = await import('../data/events.js');
 
 let server;
 let api;
@@ -69,7 +70,7 @@ describe('isNonNegativeAmountString', () => {
 });
 
 describe('GET /events validation', () => {
-  const valid = { location: 'Θεσσαλονίκη', date: '2026-07-15' };
+  const valid = { location: 'Θεσσαλονίκη', date: '2027-07-15' };
 
   it('still finds events with valid filters', async () => {
     const res = await search({ ...valid, category: 'MUSIC', maxPrice: '25' });
@@ -118,15 +119,54 @@ describe('GET /events validation', () => {
     await assertValidationError(await searchRaw('location=a&date[$gt]=2026-01-01'));
   });
 
-  it('requires location and date, and bounds the location length', async () => {
+  it('requires location and bounds its length (date is optional)', async () => {
     await assertValidationError(await search({ date: '2026-07-15' }), /Location is required/);
     await assertValidationError(await search({ location: '   ', date: '2026-07-15' }), /Location is required/);
     await assertValidationError(await search({ location: 'x'.repeat(101), date: '2026-07-15' }), /at most 100/);
-    await assertValidationError(await search({ location: 'Θεσσαλονίκη' }), /calendar date/);
+    assert.equal((await search({ location: 'Θεσσαλονίκη' })).status, 200);
+  });
+
+  it('rejects unknown query parameters on GET /events and GET /best-events (400)', async () => {
+    await assertValidationError(await search({ ...valid, foo: 'bar' }), /Unknown field/);
+    await assertValidationError(await api('/best-events?period=month'), /period/);
+    await assertValidationError(await api('/best-events?extra=1'), /Unknown field/);
+  });
+
+  it('searches future APPROVED events by location when date is omitted or empty', async () => {
+    const base = {
+      providerId: 5,
+      provider: 'Δήμος Θεσσαλονίκης',
+      description: '',
+      time: '20:00',
+      imgEvent: 'https://panhgyrtzhs.gr/images/events/test.jpg',
+      location: 'Αρετσού',
+      region: 'Καλαμαριά-Test',
+      price: 15,
+      capacity: 100,
+      ticketsSold: 0,
+      rating: 0,
+      category: 'MUSIC',
+    };
+    events.push(
+      { ...base, eventID: 9501, eventTitle: 'Past', date: '2000-01-01', status: 'APPROVED' },
+      { ...base, eventID: 9502, eventTitle: 'Pending', date: '2099-05-01', status: 'PENDING' },
+      { ...base, eventID: 9503, eventTitle: 'Rejected', date: '2099-05-02', status: 'REJECTED' },
+      { ...base, eventID: 9504, eventTitle: 'Future Later', date: '2099-08-10', status: 'APPROVED', price: 30, category: 'FOOD' },
+      { ...base, eventID: 9505, eventTitle: 'Future Sooner', date: '2099-06-01', status: 'APPROVED', price: 10, category: 'MUSIC' },
+    );
+
+    const noDate = await (await search({ location: 'Καλαμαριά-Test' })).json();
+    assert.deepEqual(noDate.data.map((e) => e.eventID), [9505, 9504]);
+
+    const emptyDate = await (await search({ location: 'Καλαμαριά-Test', date: '' })).json();
+    assert.deepEqual(emptyDate.data.map((e) => e.eventID), [9505, 9504]);
+
+    const filtered = await (await search({ location: 'Καλαμαριά-Test', category: 'MUSIC', maxPrice: '15' })).json();
+    assert.deepEqual(filtered.data.map((e) => e.eventID), [9505]);
   });
 
   it('trims the location before searching', async () => {
-    const body = await (await search({ location: '  Θεσσαλονίκη  ', date: '2026-07-15' })).json();
+    const body = await (await search({ location: '  Θεσσαλονίκη  ', date: '2027-07-15' })).json();
     assert.deepEqual(body.data.map((e) => e.eventID), [101]);
   });
 });

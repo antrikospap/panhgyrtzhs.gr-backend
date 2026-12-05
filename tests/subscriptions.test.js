@@ -4,11 +4,12 @@
  *   - PUT /providers/:providerid/subscription cancels or reactivates the current one.
  * Run with: npm test
  */
-import { sessionCookieForMockUser, startServer, apiClient } from './helpers.js';
+import { sessionCookieFor, sessionCookieForMockUser, startServer, apiClient } from './helpers.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { subscriptions } = await import('../data/subscriptions.js');
+const { users } = await import('../data/users.js');
 
 /** The provider's most recently started subscription. */
 const current = (providerId) =>
@@ -97,5 +98,38 @@ describe('PUT /providers/:providerid/subscription', () => {
     assert.equal((await api('/providers/6/subscription', { method: 'PUT', cookie: admin, body: { isActive: false } })).status, 200);
     assert.equal(current(6).isActive, false);
     assert.equal((await api('/providers/2/subscription', { method: 'PUT', cookie: admin, body: { isActive: false } })).status, 404);
+  });
+
+  it('GET /providers/:providerid/subscription returns the current subscription', async () => {
+    const res = await api('/providers/7/subscription', { cookie: provider7 });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.data.providerId, 7);
+    assert.equal(body.data.isActive, true);
+  });
+
+  it('answers 404 NOT_FOUND when a provider with no subscription calls PUT /providers/:providerid/subscription', async () => {
+    users.push({
+      id: 9505,
+      username: 'test_9505',
+      email: 'test-9505@example.gr',
+      role: 'PROVIDER',
+      isBanned: false,
+    });
+    const noSubCookie = await sessionCookieFor({ id: '9505', role: 'PROVIDER' });
+
+    const getRes = await api('/providers/9505/subscription', { cookie: noSubCookie });
+    assert.equal(getRes.status, 200);
+    assert.equal((await getRes.json()).data, null);
+
+    const putRes = await api('/providers/9505/subscription', {
+      method: 'PUT',
+      cookie: noSubCookie,
+      body: { isActive: false },
+    });
+    assert.equal(putRes.status, 404);
+    const body = await putRes.json();
+    assert.equal(body.error, 'NOT_FOUND');
+    assert.match(body.message, /no subscription yet/i);
   });
 });

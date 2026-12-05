@@ -7,7 +7,7 @@ admins approve providers, events and accounts.
 | | |
 |---|---|
 | Live API | https://panhgyrtzhs-gr-backend.onrender.com |
-| API docs (Swagger UI) | `/api-docs` on any running instance |
+| API docs (Swagger UI) | `/api-docs` locally (disabled in production) |
 | Frontend repo | [panhgyrtzhs.gr-frontend](https://github.com/antrikospap/panhgyrtzhs.gr-frontend) |
 
 Data is **hardcoded mock data held in memory** (`data/`). Nothing is stored permanently: every restart or
@@ -32,6 +32,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 
 Never commit `.env` (it is in `.gitignore`) and never share the secret. Every developer uses their own.
 The other values in `.env.example` already work for local development.
+If you already have an older `.env`, add `FRONTEND_URL=http://localhost:5173`: the server does not start
+without it, because every email link opens a frontend page.
 
 ```bash
 npm run dev      # development, restarts on file changes
