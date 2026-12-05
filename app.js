@@ -7,7 +7,7 @@ import path from 'path';
 import routes from './routes/index.js';
 import { logger } from './middleware/logger.js';
 import { errorHandler, AppError } from './middleware/errorHandler.js';
-import { securityHeaders, compressResponses, apiLimiter, originCheck, isAllowedOrigin } from './middleware/security.js';
+import { securityHeaders, compressResponses, apiLimiter, imageLimiter, originCheck, isAllowedOrigin } from './middleware/security.js';
 import { resolveTrustProxy } from './config/proxy.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -56,7 +56,22 @@ app.use(corsMiddleware);
 // CSRF protection: state-changing requests from pages that are not an allowed origin are refused.
 app.use(originCheck);
 
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+app.use(
+  '/images/events',
+  imageLimiter,
+  express.static(path.join(__dirname, 'public', 'images', 'events'), {
+    maxAge: '1d',
+    dotfiles: 'deny',
+    index: false,
+    redirect: false,
+    setHeaders: (res) => res.set('Cross-Origin-Resource-Policy', 'cross-origin'),
+  }),
+  (req, res, next) => next(new AppError(`Route ${req.originalUrl} not found.`, 404, 'NOT_FOUND')),
+);
+
+if (process.env.NODE_ENV !== 'production') {
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+}
 
 app.use('/', apiLimiter, routes);
 

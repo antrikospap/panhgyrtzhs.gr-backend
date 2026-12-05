@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 process.env.NODE_ENV = 'test';
 process.env.BETTER_AUTH_SECRET ??= randomBytes(32).toString('base64');
 process.env.RATE_LIMIT_MAX ??= '1000';
+process.env.IMAGE_RATE_LIMIT_MAX ??= '1000';
 /** The frontend origin the tests act as (CORS and the origin check trust it). */
 export const FRONTEND_ORIGIN = 'http://localhost:5173';
 process.env.TRUSTED_ORIGINS ??= FRONTEND_ORIGIN;
@@ -22,6 +23,7 @@ for (const name of [
   'TOKEN_RATE_LIMIT_MAX',
   'ACCOUNT_PASSWORD_RATE_LIMIT_MAX',
   'EMAIL_CHANGE_RATE_LIMIT_MAX',
+  'IMAGE_UPLOAD_RATE_LIMIT_MAX',
 ]) {
   process.env[name] ??= '1000';
 }
@@ -114,6 +116,32 @@ export function apiClient(baseUrl) {
       },
       body: body && JSON.stringify(body),
     });
+}
+
+/**
+ * Email links open frontend pages (FRONTEND_URL; http://localhost:5173 in tests). This does what the
+ * page does with the link's token once the user clicks Confirm:
+ *   .../verify-email   -> POST /usersignup/verify { token }
+ *   .../email-change   -> POST /email-change { token }
+ *   .../reset-password -> GET /password-reset?token=  (the check; the new password is a separate POST)
+ * @param {(path: string, options?: Object) => Promise<Response>} api - from apiClient
+ * @param {URL|string} link - the link from the email
+ * @param {{cookie?: string}} [options] - the browser's session cookie, if any
+ * @returns {Promise<Response>}
+ */
+export function openEmailLink(api, link, { cookie } = {}) {
+  const url = new URL(link);
+  const token = url.searchParams.get('token');
+  if (url.pathname.endsWith('/verify-email')) return api('/usersignup/verify', { method: 'POST', cookie, body: { token } });
+  if (url.pathname.endsWith('/email-change')) return api('/email-change', { method: 'POST', cookie, body: { token } });
+  if (url.pathname.endsWith('/reset-password')) return api(`/password-reset?token=${encodeURIComponent(token)}`, { cookie });
+  throw new Error(`Not an email link: ${url.href}`);
+}
+
+/** The (only) link in an email, as a URL. */
+export function linkOf(mail) {
+  assert.ok(mail, 'the email was sent');
+  return new URL(mail.text.match(/https?:\/\/\S+/)[0]);
 }
 
 export { authDb };

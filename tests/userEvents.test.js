@@ -64,10 +64,12 @@ before(async () => {
   user10 = await sessionCookieForMockUser(10);
   provider = await sessionCookieForMockUser(5);
   admin = await sessionCookieForMockUser(1);
-  // User 8 is banned in the mock data; unban the auth account only to get a session, so the
-  // controller's own check (data/users.js) is what rejects it.
-  authDb.user.find((u) => u.id === '8').isBanned = false;
+  // User 8 is banned in the mock data and cannot log in. Unban just long enough to get a session,
+  // then ban again: the guard reads the ban status from the session's auth account.
+  const bannedAccount = authDb.user.find((u) => u.id === '8');
+  bannedAccount.isBanned = false;
   bannedUser = await sessionCookieForMockUser(8);
+  bannedAccount.isBanned = true;
 });
 
 after(() => server.close());
@@ -114,9 +116,10 @@ describe('access guards on every user-event route', () => {
     assert.equal((await api('/users/8/recommendations/events', { cookie: bannedUser })).status, 403);
   });
 
-  it('rejects non-numeric or non-positive ids (400)', async () => {
-    assert.equal((await api('/users/abc/my-events', { cookie: user2 })).status, 400);
-    assert.equal((await api('/users/0/my-events', { cookie: user2 })).status, 400);
+  it('rejects invalid ids: another account in :userid (403), a bad event id (400)', async () => {
+    // The owner check runs before validation, so an id that is not the user's own is simply forbidden.
+    assert.equal((await api('/users/abc/my-events', { cookie: user2 })).status, 403);
+    assert.equal((await api('/users/0/my-events', { cookie: user2 })).status, 403);
     assert.equal((await api('/users/2/events/abc', { method: 'PUT', cookie: user2, body: { interest: true } })).status, 400);
     assert.equal(
       (await api('/users/2/events/1.5/reservation', { method: 'POST', cookie: user2, body: { numberOfTickets: 1 } })).status,
@@ -277,7 +280,8 @@ describe('POST /users/:userid/events/:eventid/reservation', () => {
     assert.equal(data.userId, 2);
     assert.equal(data.eventId, event.eventID);
     assert.equal(data.numberOfTickets, 3);
-    assert.equal(data.reservedAt, dateIn(0));
+    assert.ok(Date.parse(data.reservedAt) <= Date.now(), 'reservedAt is a past timestamp');
+    assert.ok(Date.parse(data.expiresAt) > Date.now(), 'the hold has not lapsed yet');
     assert.ok(reservations.includes(reservations.find((r) => r.id === data.id)));
   });
 
@@ -292,17 +296,16 @@ describe('POST /users/:userid/events/:eventid/reservation', () => {
     assert.equal(reservations.some((r) => r.eventId === event.eventID), false);
   });
 
-  it('rejects past events (400) but allows an event happening today', async () => {
+  it('rejects past and already started events (400) but allows one later today', async () => {
     const past = makeEvent({ date: dateIn(-1) });
-    const todays = makeEvent({ date: dateIn(0) });
-    const pastRes = await api(`/users/2/events/${past.eventID}/reservation`, {
+    const started = makeEvent({ date: dateIn(0), time: '00:00' });
+    const laterToday = makeEvent({ date: dateIn(0), time: '23:59' });
+    const reserve = (event) => api(`/users/2/events/${event.eventID}/reservation`, {
       method: 'POST', cookie: user2, body: { numberOfTickets: 1 },
     });
-    assert.equal(pastRes.status, 400);
-    const todayRes = await api(`/users/2/events/${todays.eventID}/reservation`, {
-      method: 'POST', cookie: user2, body: { numberOfTickets: 1 },
-    });
-    assert.equal(todayRes.status, 201);
+    assert.equal((await reserve(past)).status, 400);
+    assert.equal((await reserve(started)).status, 400);
+    assert.equal((await reserve(laterToday)).status, 201);
   });
 
   it('returns 404 for unknown or non-approved events', async () => {
@@ -445,10 +448,10 @@ describe('PUT /users/:userid/past-events/:eventid (rating)', () => {
   const rate = (userId, cookie, eventId, rating) =>
     api(`/users/${userId}/past-events/${eventId}`, { method: 'PUT', cookie, body: { rating } });
 
-  // A past event the given user is allowed to rate (interest added directly, since the API
-  // refuses interest in past events).
+  // A past FREE event the given users are allowed to rate (for free events declared interest is
+  // enough; it is added directly, since the API refuses interest in past events).
   function ratedEvent(userIds) {
-    const event = makeEvent({ date: dateIn(-5) });
+    const event = makeEvent({ date: dateIn(-5), price: 0 });
     for (const userId of userIds) interests.push({ userId, eventId: event.eventID, interested: true });
     return event;
   }
@@ -494,20 +497,20 @@ describe('PUT /users/:userid/past-events/:eventid (rating)', () => {
     assert.equal(event.rating, 5);
   });
 
-  it('rejects ratings for events that are today or in the future (400)', async () => {
-    const todays = makeEvent({ date: dateIn(0) });
-    const future = makeEvent({ date: dateIn(10) });
-    for (const event of [todays, future]) {
+  it('rejects ratings for events that have not started yet (400)', async () => {
+    const laterToday = makeEvent({ date: dateIn(0), time: '23:59', price: 0 });
+    const future = makeEvent({ date: dateIn(10), price: 0 });
+    for (const event of [laterToday, future]) {
       interests.push({ userId: 2, eventId: event.eventID, interested: true });
       const res = await rate(2, user2, event.eventID, 5);
       assert.equal(res.status, 400);
       assert.match((await res.json()).message, /past/i);
     }
-    assert.equal(ratings.some((r) => r.eventId === todays.eventID || r.eventId === future.eventID), false);
+    assert.equal(ratings.some((r) => r.eventId === laterToday.eventID || r.eventId === future.eventID), false);
   });
 
-  it('requires the user to have interest, a reservation or a payment (400)', async () => {
-    const event = makeEvent({ date: dateIn(-5) });
+  it('requires interest or a payment to rate a free event (400)', async () => {
+    const event = makeEvent({ date: dateIn(-5), price: 0 });
     assert.equal((await rate(2, user2, event.eventID, 5)).status, 400);
 
     // interested:false does not count
@@ -519,17 +522,16 @@ describe('PUT /users/:userid/past-events/:eventid (rating)', () => {
     assert.equal((await rate(2, user2, event.eventID, 5)).status, 200);
   });
 
-  it('allows rating with only a reservation or only a payment', async () => {
-    const reservedEvent = makeEvent({ date: dateIn(-5) });
-    reservations.push({ id: 900001, userId: 3, eventId: reservedEvent.eventID, numberOfTickets: 1, reservedAt: dateIn(-9) });
-    assert.equal((await rate(3, user3, reservedEvent.eventID, 3)).status, 200);
+  it('allows rating a paid event only after payment (400 with just interest)', async () => {
+    const event = makeEvent({ date: dateIn(-5) });
+    interests.push({ userId: 4, eventId: event.eventID, interested: true });
+    assert.equal((await rate(4, user4, event.eventID, 2)).status, 400);
 
-    const paidEvent = makeEvent({ date: dateIn(-5) });
     payments.push({
-      id: 900002, userId: 4, eventId: paidEvent.eventID, numberOfTickets: 1,
+      id: 900002, userId: 4, eventId: event.eventID, numberOfTickets: 1,
       paymentMethod: 'CARD', amount: 10, qrCode: 'x', paidAt: dateIn(-9),
     });
-    assert.equal((await rate(4, user4, paidEvent.eventID, 2)).status, 200);
+    assert.equal((await rate(4, user4, event.eventID, 2)).status, 200);
   });
 
   it('returns 404 for unknown or non-approved events', async () => {

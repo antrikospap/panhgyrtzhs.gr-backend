@@ -51,15 +51,31 @@ export const compressResponses = compression({
 });
 
 /**
+ * Builds a per-IP flood limiter over RATE_LIMIT_WINDOW_MS (default 15 minutes) with its own counter.
+ * The defaults are far above what a person browsing produces; they only stop automated floods.
+ * @param {string} envName - environment variable holding the limit
+ * @param {number} fallback - default limit
+ */
+function floodLimit(envName, fallback) {
+  return rateLimit({
+    windowMs: envInt('RATE_LIMIT_WINDOW_MS', FIFTEEN_MINUTES),
+    limit: envInt(envName, fallback),
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: rateLimitHandler('Too many requests, please try again later.'),
+  });
+}
+
+/**
  * Global API rate limiter: limits each client IP to RATE_LIMIT_MAX requests per RATE_LIMIT_WINDOW_MS.
  */
-export const apiLimiter = rateLimit({
-  windowMs: envInt('RATE_LIMIT_WINDOW_MS', FIFTEEN_MINUTES),
-  limit: envInt('RATE_LIMIT_MAX', 100),
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  handler: rateLimitHandler('Too many requests, please try again later.'),
-});
+export const apiLimiter = floodLimit('RATE_LIMIT_MAX', 1000);
+
+/**
+ * Rate limiter for the static event images (IMAGE_RATE_LIMIT_MAX). Counted separately, so a page full
+ * of pictures never uses up the API budget.
+ */
+export const imageLimiter = floodLimit('IMAGE_RATE_LIMIT_MAX', 2000);
 
 /**
  * Rate limiters for the authentication routes.
@@ -219,6 +235,14 @@ export const emailChangeLimiter = authRateLimit({
   keyGenerator: (req) => `user:${req.user.id}`,
   skipFailedRequests: true,
   skip: (req) => req.body?.new_email === undefined,
+});
+
+/** Event image uploads per logged-in provider/admin. Place AFTER requireAuth + requireSelfOrAdmin. */
+export const imageUploadLimiter = authRateLimit({
+  envName: 'IMAGE_UPLOAD_RATE_LIMIT_MAX',
+  fallback: 20,
+  message: 'Too many image uploads, please try again later.',
+  keyGenerator: (req) => `user:${req.user.id}`,
 });
 
 /** Origins allowed to use the session cookie: the configured frontends plus the API itself. */

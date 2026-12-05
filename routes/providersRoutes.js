@@ -3,6 +3,8 @@ import * as providersController from '../controllers/providersController.js';
 import * as eventDeletionController from '../controllers/eventDeletionController.js';
 import * as providerRegistrationController from '../controllers/providerRegistrationController.js';
 import { requireAuth, requireRole, requireSelfOrAdmin, methodNotAllowed } from '../middleware/auth.js';
+import { imageUploadLimiter } from '../middleware/security.js';
+import { uploadSingleEventImage } from '../middleware/upload.js';
 import { rejectUnknownFields, validate } from '../middleware/validation.js';
 import { isPositiveIntegerString, isTextUpTo, isValidEnumValue } from '../utils/validators.js';
 import { ApprovalStatus, UserRole, DeletionRequestRules, PaymentMethod, ProviderRegistrationRules } from '../config/constants.js';
@@ -79,47 +81,60 @@ router.all(PROVIDER_HOME, ...providerOnly);
 router.get(PROVIDER_HOME, providersController.getProviderHome);
 router.all(PROVIDER_HOME, methodNotAllowed('GET', 'HEAD'));
 
-/**
- * @route   POST /providers/{providerid}/events
- * @access  Private (Provider)
+/*
+ * Provider events, deletion requests and subscription. Every path is closed to the public for every
+ * HTTP method (the gate runs first via router.all): only the provider itself or an admin gets
+ * through, then the ids are validated (400) and unsupported methods get 405.
+ * Event bodies (POST/PUT) are checked by pickWritableEventFields in services/eventsService.js, which
+ * answers the specific UNKNOWN_FIELD / IMMUTABLE_FIELD / FORBIDDEN_FIELD codes documented in swagger.
  */
+const providerParams = validate('params', idParam('providerid'));
+const providerEventParams = validate('params', { ...idParam('providerid'), ...idParam('eventid') });
+
+/**
+ * /providers/{providerid}/event-images
+ *   POST - upload an optional event banner image (multipart/form-data field `image`), returning { url, key }
+ */
+const PROVIDER_EVENT_IMAGES = '/providers/:providerid/event-images';
+router.all(PROVIDER_EVENT_IMAGES, ...providerOnly);
 router.post(
-  '/providers/:providerid/events', 
-  ...providerOnly, 
-  validate('params', idParam('providerid')), 
-  providersController.createProviderEvent
+  PROVIDER_EVENT_IMAGES,
+  providerParams,
+  imageUploadLimiter,
+  uploadSingleEventImage,
+  providersController.uploadEventImage,
 );
+router.all(PROVIDER_EVENT_IMAGES, methodNotAllowed('POST'));
 
 /**
- * @route   PUT /providers/{providerid}/events/{eventid}
- * @access  Private (Provider)
+ * /providers/{providerid}/events
+ *   GET  - the provider's own events in every status (PENDING, APPROVED, REJECTED)
+ *   POST - create an event (PENDING until an admin approves it)
  */
-router.put(
-  '/providers/:providerid/events/:eventid', 
-  ...providerOnly, 
-  validate('params', { ...idParam('providerid'), ...idParam('eventid') }), 
-  providersController.updateEvent
-);
+const PROVIDER_EVENTS = '/providers/:providerid/events';
+router.all(PROVIDER_EVENTS, ...providerOnly);
+router.get(PROVIDER_EVENTS, providerParams, providersController.listProviderEvents);
+router.post(PROVIDER_EVENTS, providerParams, providersController.createProviderEvent);
+router.all(PROVIDER_EVENTS, methodNotAllowed('GET', 'HEAD', 'POST'));
 
 /**
- * @route   DELETE /providers/{providerid}/events/{eventid}
- * @access  Private (Provider)
+ * /providers/{providerid}/events/{eventid}
+ *   PUT    - edit an event (providers: only while PENDING)
+ *   DELETE - delete an event (providers: PENDING/REJECTED only; published ones need a deletion request)
  */
-router.delete(
-  '/providers/:providerid/events/:eventid', 
-  ...providerOnly, 
-  validate('params', { ...idParam('providerid'), ...idParam('eventid') }), 
-  providersController.deleteEvent
-);
+const PROVIDER_EVENT = '/providers/:providerid/events/:eventid';
+router.all(PROVIDER_EVENT, ...providerOnly);
+router.put(PROVIDER_EVENT, providerEventParams, providersController.updateEvent);
+router.delete(PROVIDER_EVENT, providerEventParams, providersController.deleteEvent);
+router.all(PROVIDER_EVENT, methodNotAllowed('PUT', 'DELETE'));
 
-/**
- * @route   POST /providers/{providerid}/events/{eventid}/deletion-requests
- * @access  Private (Provider)
- */
+/** /providers/{providerid}/events/{eventid}/deletion-requests — POST { reason }: ask to delete a published event. */
+const EVENT_DELETION_REQUESTS = '/providers/:providerid/events/:eventid/deletion-requests';
+router.all(EVENT_DELETION_REQUESTS, ...providerOnly);
 router.post(
-  '/providers/:providerid/events/:eventid/deletion-requests',
-  ...providerOnly,
-  validate('params', { ...idParam('providerid'), ...idParam('eventid') }),
+  EVENT_DELETION_REQUESTS,
+  providerEventParams,
+  rejectUnknownFields('body', ['reason']),
   validate('body', {
     reason: {
       required: true,
@@ -127,28 +142,27 @@ router.post(
       message: `A reason of at most ${DeletionRequestRules.REASON_MAX_LENGTH} characters is required.`,
     },
   }),
-  eventDeletionController.requestEventDeletion
+  eventDeletionController.requestEventDeletion,
 );
+router.all(EVENT_DELETION_REQUESTS, methodNotAllowed('POST'));
+
+/** /providers/{providerid}/deletion-requests — GET the provider's deletion requests and their outcome. */
+const PROVIDER_DELETION_REQUESTS = '/providers/:providerid/deletion-requests';
+router.all(PROVIDER_DELETION_REQUESTS, ...providerOnly);
+router.get(PROVIDER_DELETION_REQUESTS, providerParams, eventDeletionController.listProviderDeletionRequests);
+router.all(PROVIDER_DELETION_REQUESTS, methodNotAllowed('GET', 'HEAD'));
 
 /**
- * @route   GET /providers/{providerid}/deletion-requests
- * @access  Private (Provider)
+ * /providers/{providerid}/subscription
+ *   POST - pay for a new monthly subscription ({ paymentMethod })
+ *   PUT  - cancel or reactivate the current one ({ isActive })
  */
-router.get(
-  '/providers/:providerid/deletion-requests',
-  ...providerOnly,
-  validate('params', idParam('providerid')),
-  eventDeletionController.listProviderDeletionRequests
-);
-
-/**
- * @route   POST /providers/{providerid}/subscription
- * @access  Private (Provider)
- */
+const SUBSCRIPTION = '/providers/:providerid/subscription';
+router.all(SUBSCRIPTION, ...providerOnly);
+router.get(SUBSCRIPTION, providerParams, providersController.getSubscription);
 router.post(
-  '/providers/:providerid/subscription',
-  ...providerOnly,
-  validate('params', idParam('providerid')),
+  SUBSCRIPTION,
+  providerParams,
   rejectUnknownFields('body', ['paymentMethod']),
   validate('body', {
     paymentMethod: {
@@ -159,20 +173,15 @@ router.post(
   }),
   providersController.createSubscription,
 );
-
-/**
- * @route   PUT /providers/{providerid}/subscription
- * @access  Private (Provider)
- */
 router.put(
-  '/providers/:providerid/subscription',
-  ...providerOnly,
-  validate('params', idParam('providerid')),
+  SUBSCRIPTION,
+  providerParams,
   rejectUnknownFields('body', ['isActive']),
   validate('body', {
     isActive: { required: true, validator: (value) => typeof value === 'boolean', message: 'isActive must be true or false.' },
   }),
   providersController.updateSubscription,
 );
+router.all(SUBSCRIPTION, methodNotAllowed('GET', 'HEAD', 'POST', 'PUT'));
 
 export default router;

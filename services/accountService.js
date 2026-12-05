@@ -6,7 +6,6 @@ import { UserRole } from '../config/constants.js';
 import { verifyPassword } from '../utils/password.js';
 import { EmailTokenPurpose, emailTokenPurpose, readEmailTokenPayload } from '../utils/emailTokens.js';
 import { events } from '../data/events.js';
-import { interests } from '../data/interests.js';
 import { getUserProfileById } from './usersService.js';
 import { sendAccountDeletedNotice, sendPasswordChangedNotice } from './emailService.js';
 
@@ -43,12 +42,12 @@ async function assertCurrentPassword(userId, password) {
  *
  *   newUsername - applied immediately (3-30 characters, unique, stored lowercase).
  *   newEmail    - NOT applied immediately: an approval link goes to the CURRENT address, then a
- *                 confirmation link to the new one (GET /email-change). The response is the same
+ *                 confirmation link to the new one (both open the frontend /email-change page, which sends POST /email-change). The response is the same
  *                 whether or not the new address is already registered.
  *   newPassword - applied immediately; every OTHER session is logged out, this one gets a new
  *                 session cookie, and a notice is emailed to the account.
  *
- * `currentPassword` is required for an email or password change and is always checked when given.
+ * `currentPassword` is required for every change (username included) and is always checked.
  * All inputs and the password are checked before anything is applied. The changes are then applied
  * in a fixed order (username, email request, password last because it replaces the session).
  *
@@ -63,8 +62,10 @@ async function assertCurrentPassword(userId, password) {
 export async function updateAccount(actor, { newUsername, newEmail, newPassword, currentPassword }, headers = {}) {
   const email = newEmail?.trim().toLowerCase();
 
-  if ((email !== undefined || newPassword !== undefined) && currentPassword === undefined) {
-    throw new AppError('"current_password" is required to change the email or the password.', 400, 'VALIDATION_ERROR');
+  // Every change needs the current password, so a stolen session alone cannot rename, move or lock
+  // the account. A wrong one is a 403 counted by passwordCheckLimiter.
+  if (currentPassword === undefined) {
+    throw new AppError('"current_password" is required to change the username, the email or the password.', 400, 'VALIDATION_ERROR');
   }
   if (email !== undefined && email === actor.email.toLowerCase()) {
     throw new AppError('The new email is the same as the current one.', 400, 'EMAIL_UNCHANGED');
@@ -119,7 +120,7 @@ export async function updateAccount(actor, { newUsername, newEmail, newPassword,
 const INVALID_EMAIL_CHANGE_CODES = new Set(['INVALID_TOKEN', 'TOKEN_EXPIRED', 'USER_NOT_FOUND']);
 
 /**
- * Handles both email-change links (GET /email-change?token=...):
+ * Handles both email-change steps (POST /email-change { token }, sent by the frontend /email-change page):
  *   - approval link (sent to the CURRENT address): sends the confirmation link to the new address;
  *   - confirmation link (sent to the NEW address): replaces the email. The account stays verified.
  * Works without a session (the link may be opened on another device). If the browser is logged in
@@ -164,8 +165,9 @@ export async function confirmEmailChange(token, headers = {}) {
 /**
  * Permanently deletes the logged-in user's account after checking the password: the Better Auth
  * user, its credentials and ALL its sessions (logged out everywhere), the profile in data/users.js
- * and the user's event interests. Reservations, payments and ratings stay as records of past
- * activity (user ids are never reused). A notice is emailed to the former address.
+ * and (through the user-delete hook, releaseUserActivity) the user's reservations and interests, so
+ * the held seats go back on sale. Payments and ratings stay as records of past activity (user ids
+ * are never reused). A notice is emailed to the former address.
  *
  * Refused (409) while the account still owns events (a provider must delete them first through the
  * event deletion flow), and for the last admin account.
@@ -207,9 +209,7 @@ export async function deleteAccount(actor, currentPassword, headers = {}) {
     throw error;
   }
 
-  for (let i = interests.length - 1; i >= 0; i--) {
-    if (interests[i].userId === actor.id) interests.splice(i, 1);
-  }
+  // Reservations and interests are released by the user-delete hook in config/auth.js.
   void sendAccountDeletedNotice({ to: profile.email, username: profile.username });
 
   return { setCookies: result.headers.getSetCookie() };

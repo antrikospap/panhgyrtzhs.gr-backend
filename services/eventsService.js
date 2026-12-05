@@ -1,11 +1,19 @@
 import { events } from '../data/events.js';
 import { ratings } from '../data/ratings.js';
 import { users } from '../data/users.js';
+import { reservations } from '../data/reservations.js';
+import { interests } from '../data/interests.js';
 import { ApprovalStatus, EventCategory, EventRules, UserRole } from '../config/constants.js';
 import { AppError } from '../middleware/errorHandler.js';
-import { getNextId, todayInGreece } from '../utils/helpers.js';
+import { eventStartsAt, todayInGreece } from '../utils/helpers.js';
+import { createIdSequence } from '../utils/ids.js';
+import { deleteEventImage } from './imageStorageService.js';
+
+/** Event ids are never reused (see utils/ids.js): other records reference events by id. */
+const nextEventId = createIdSequence(events, 'eventID');
 import {
   isHttpsUrl,
+  isLocalEventImagePath,
   isNonNegativeNumber,
   isTextUpTo,
   isTimeOfDay,
@@ -38,15 +46,18 @@ export const ADMIN_ONLY_EVENT_FIELDS = Object.freeze(['status', 'providerId', 'p
 /** Event fields nobody may write: the identifier referenced by reservations, payments, ratings and interests. */
 export const IMMUTABLE_EVENT_FIELDS = Object.freeze(['eventID']);
 
-/** EventInput fields required when an event is created (docs/swagger.json); description is optional. */
-const REQUIRED_EVENT_FIELDS = EVENT_INPUT_FIELDS.filter((field) => field !== 'description');
+/** EventInput fields required when an event is created (docs/swagger.json); description and imgEvent are optional. */
+const REQUIRED_EVENT_FIELDS = EVENT_INPUT_FIELDS.filter((field) => field !== 'description' && field !== 'imgEvent');
 
 /** Value rules for every EventInput field: [check, message]. */
 const EVENT_INPUT_RULES = Object.freeze({
   eventTitle: [isTextUpTo(EventRules.TITLE_MAX_LENGTH), `eventTitle must be a text of at most ${EventRules.TITLE_MAX_LENGTH} characters.`],
   date: [isValidDateString, 'date must be a real calendar date (YYYY-MM-DD).'],
   time: [isTimeOfDay, 'time must be a 24-hour time HH:MM (e.g. 21:30).'],
-  imgEvent: [isHttpsUrl, 'imgEvent must be an https:// link to the event image.'],
+  imgEvent: [
+    (value) => value === '' || value === null || isHttpsUrl(value) || isLocalEventImagePath(value),
+    'imgEvent must be an https:// link, a local /images/events/<filename> path, or empty.',
+  ],
   location: [isTextUpTo(EventRules.LOCATION_MAX_LENGTH), `location must be a text of at most ${EventRules.LOCATION_MAX_LENGTH} characters.`],
   region: [isTextUpTo(EventRules.REGION_MAX_LENGTH), `region must be a text of at most ${EventRules.REGION_MAX_LENGTH} characters.`],
   price: [isNonNegativeNumber, 'price must be a number of 0 or more.'],
@@ -64,10 +75,10 @@ const EVENT_INPUT_RULES = Object.freeze({
  *   - update: only the fields sent are checked, so null or "" can never blank out a field;
  *   - non-admins cannot set a date in the past.
  * @param {Object} fields - picked fields
- * @param {{requireAll: boolean, isAdmin: boolean}} options
+ * @param {{requireAll: boolean, isAdmin: boolean, existing?: Object}} options
  * @throws {AppError} 400 VALIDATION_ERROR
  */
-function assertValidEventInput(fields, { requireAll, isAdmin }) {
+function assertValidEventInput(fields, { requireAll, isAdmin, existing }) {
   const invalid = (message) => new AppError(message, 400, 'VALIDATION_ERROR');
 
   if (requireAll) {
@@ -77,8 +88,12 @@ function assertValidEventInput(fields, { requireAll, isAdmin }) {
   for (const [field, [check, message]] of Object.entries(EVENT_INPUT_RULES)) {
     if (field in fields && !check(fields[field])) throw invalid(message);
   }
-  if ('date' in fields && !isAdmin && fields.date < todayInGreece()) {
-    throw invalid('date cannot be in the past.');
+  if (!isAdmin && ('date' in fields || 'time' in fields)) {
+    const date = fields.date ?? existing?.date;
+    const time = fields.time ?? existing?.time ?? '00:00';
+    if (date && eventStartsAt(date, time).getTime() <= Date.now()) {
+      throw invalid('Event date and time cannot be in the past.');
+    }
   }
 }
 
@@ -164,9 +179,15 @@ export function pickWritableEventFields(eventData, actor) {
  * @returns {Array<Object>}
  */
 export function getEvents({ location, date, category, maxPrice }) {
-  return events.filter((event) => {
+  const hasDate = Boolean(date);
+  const now = Date.now();
+  const matched = events.filter((event) => {
     if (event.status !== ApprovalStatus.APPROVED) return false;
-    if (event.date !== date) return false;
+    if (hasDate) {
+      if (event.date !== date) return false;
+    } else if (eventStartsAt(event.date, event.time).getTime() <= now) {
+      return false;
+    }
     const locationMatch =
       event.location.toLowerCase().includes(location.toLowerCase()) ||
       event.region.toLowerCase().includes(location.toLowerCase());
@@ -175,6 +196,12 @@ export function getEvents({ location, date, category, maxPrice }) {
     if (maxPrice !== undefined && event.price > maxPrice) return false;
     return true;
   });
+  if (!hasDate) {
+    matched.sort((a, b) =>
+      a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.time !== b.time ? (a.time < b.time ? -1 : 1) : a.eventID - b.eventID,
+    );
+  }
+  return matched;
 }
 
 /**
@@ -222,29 +249,52 @@ export function getVisibleEventById(eventId, viewer) {
  * @returns {Array<Object>}
  */
 export function getBestEvents(limit = 5) {
-  const today = new Date();
-  const weekAgo = new Date(today);
-  weekAgo.setDate(weekAgo.getDate() - 7);
-  const weekAgoStr = weekAgo.toISOString().slice(0, 10);
-  const todayStr = today.toISOString().slice(0, 10);
+  const now = Date.now();
+  const todayStr = todayInGreece();
+  const [y, m, d] = todayStr.split('-').map(Number);
+  const weekAgoStr = new Date(Date.UTC(y, m - 1, d - 7)).toISOString().slice(0, 10);
 
   return events
-    .filter((event) => event.status === ApprovalStatus.APPROVED && event.date >= weekAgoStr && event.date <= todayStr)
+    .filter(
+      (event) =>
+        event.status === ApprovalStatus.APPROVED &&
+        event.rating > 0 &&
+        event.date >= weekAgoStr &&
+        event.date <= todayStr &&
+        eventStartsAt(event.date, event.time).getTime() <= now,
+    )
     .sort((a, b) => b.rating - a.rating)
     .slice(0, limit);
 }
 
 /**
- * Returns generic recommended events: upcoming APPROVED events, soonest first.
+ * Returns generic recommended events: upcoming APPROVED events with seats available, soonest first.
  * @param {number} [limit=5]
  * @returns {Array<Object>}
  */
 export function getRecommendedEvents(limit = 5) {
-  const today = new Date().toISOString().slice(0, 10);
+  const now = Date.now();
   return events
-    .filter((event) => event.status === ApprovalStatus.APPROVED && event.date >= today)
-    .sort((a, b) => (a.date < b.date ? -1 : 1))
+    .filter(
+      (event) =>
+        event.status === ApprovalStatus.APPROVED &&
+        event.ticketsSold < event.capacity &&
+        eventStartsAt(event.date, event.time).getTime() > now,
+    )
+    .sort((a, b) => (a.date === b.date ? a.eventID - b.eventID : a.date < b.date ? -1 : 1))
     .slice(0, limit);
+}
+
+/**
+ * Returns every event of one provider in every status (PENDING, APPROVED, REJECTED), soonest first.
+ * Only for the provider itself or an admin (the route enforces it): unpublished events are private.
+ * @param {number} providerId
+ * @returns {Array<Object>}
+ */
+export function getProviderEvents(providerId) {
+  return events
+    .filter((event) => event.providerId === providerId)
+    .sort((a, b) => (a.date === b.date ? a.eventID - b.eventID : a.date < b.date ? -1 : 1));
 }
 
 /**
@@ -256,17 +306,50 @@ export function getPendingEvents() {
 }
 
 /**
+ * Returns an event owned by the given provider, or throws 404.
+ * @param {number} providerId
+ * @param {number} eventId
+ * @returns {Object}
+ * @throws {AppError} 404 NOT_FOUND
+ */
+export function getProviderEventById(providerId, eventId) {
+  const event = events.find((e) => e.eventID === eventId && e.providerId === providerId);
+  if (!event) {
+    throw new AppError('Event not found or unauthorized', 404, 'NOT_FOUND');
+  }
+  return event;
+}
+
+/**
+ * Prevents moving a published event away from APPROVED once tickets have been sold.
+ * @param {Object} event
+ * @param {string} nextStatus
+ * @param {number} [ticketsSold]
+ * @throws {AppError} 409 EVENT_HAS_SALES
+ */
+function assertCanLeaveApproved(event, nextStatus, ticketsSold = event.ticketsSold) {
+  if (event.status === ApprovalStatus.APPROVED && nextStatus !== ApprovalStatus.APPROVED && ticketsSold > 0) {
+    throw new AppError(
+      'Cannot change the status of a published event that already has ticket sales.',
+      409,
+      'EVENT_HAS_SALES',
+    );
+  }
+}
+
+/**
  * Approves or rejects an event (admin moderation).
  * @param {number} eventId
  * @param {string} status - must be ApprovalStatus.APPROVED or ApprovalStatus.REJECTED
  * @returns {Object} the updated event
- * @throws {AppError} if the event doesn't exist or the status is invalid
+ * @throws {AppError} if the event doesn't exist, the status is invalid, or an approved event with sales is rejected
  */
 export function setEventStatus(eventId, status) {
   if (status !== ApprovalStatus.APPROVED && status !== ApprovalStatus.REJECTED) {
     throw new AppError('Status must be APPROVED or REJECTED.', 400, 'VALIDATION_ERROR');
   }
   const event = getEventById(eventId);
+  assertCanLeaveApproved(event, status);
   event.status = status;
   return event;
 }
@@ -292,14 +375,21 @@ export function createEvent(providerId, eventData, actor) {
     throw new AppError(`providerId ${fields.providerId ?? providerId} is not a provider account.`, 400, 'VALIDATION_ERROR');
   }
 
+  const nextStatus = fields.status ?? ApprovalStatus.PENDING;
+  const nextSold = fields.ticketsSold ?? 0;
+  if (nextStatus !== ApprovalStatus.APPROVED && nextSold > 0) {
+    throw new AppError('Non-approved events cannot have sold tickets.', 400, 'VALIDATION_ERROR');
+  }
+
   const newEvent = {
     ...fields,
-    eventID: getNextId(events, 'eventID'),
+    imgEvent: fields.imgEvent || '',
+    eventID: nextEventId(),
     providerId: owner.id,
     provider: fields.provider ?? owner.organization ?? owner.username,
-    ticketsSold: fields.ticketsSold ?? 0,
+    ticketsSold: nextSold,
     rating: fields.rating ?? 0,
-    status: fields.status ?? ApprovalStatus.PENDING,
+    status: nextStatus,
   };
   events.push(newEvent);
   return newEvent;
@@ -336,23 +426,52 @@ export function updateEvent(eventId, eventData, actor) {
       'EVENT_NOT_EDITABLE',
     );
   }
-  assertValidEventInput(fields, { requireAll: false, isAdmin });
+  assertValidEventInput(fields, { requireAll: false, isAdmin, existing: event });
   const soldAfterUpdate = fields.ticketsSold ?? event.ticketsSold;
+  if (isAdmin && 'status' in fields) {
+    assertCanLeaveApproved(event, fields.status, soldAfterUpdate);
+  }
+  const statusAfterUpdate = isAdmin ? (fields.status ?? event.status) : ApprovalStatus.PENDING;
+  if (statusAfterUpdate !== ApprovalStatus.APPROVED && soldAfterUpdate > 0) {
+    throw new AppError('Non-approved events cannot have sold tickets.', 400, 'VALIDATION_ERROR');
+  }
   if ('capacity' in fields && fields.capacity < soldAfterUpdate) {
     throw new AppError(`capacity cannot be lower than the ${soldAfterUpdate} tickets already sold.`, 400, 'VALIDATION_ERROR');
   }
 
+  const previousImage = event.imgEvent;
   for (const [key, value] of Object.entries(fields)) event[key] = value;
+  if ('imgEvent' in fields) event.imgEvent = fields.imgEvent || '';
   if ('providerId' in fields && !('provider' in fields)) {
     const owner = findProvider(fields.providerId);
     event.provider = owner.organization ?? owner.username;
   }
   if (!isAdmin) event.status = ApprovalStatus.PENDING;
+  if ('imgEvent' in fields && previousImage && previousImage !== event.imgEvent) {
+    void deleteEventImage(previousImage);
+  }
   return event;
 }
 
 /**
- * Deletes an event.
+ * Removes, in place, every item of a collection that belongs to an event.
+ * @param {Array<{eventId: number}>} collection
+ * @param {number} eventId
+ */
+function removeEventRows(collection, eventId) {
+  for (let i = collection.length - 1; i >= 0; i--) {
+    if (collection[i].eventId === eventId) collection.splice(i, 1);
+  }
+}
+
+/**
+ * Deletes an event, together with the records that mean nothing without it:
+ *   - its reservations are released (they only held seats of this event);
+ *   - its interests are removed (they only fed "my events" and recommendations).
+ * Payments and ratings are KEPT as history (money changed hands; ratings are past feedback), and
+ * the deletion request keeps a snapshot of the event. Event ids are never reused, so these kept
+ * records can never attach to a later event. Every delete path (provider, admin, approved deletion
+ * request) goes through this function.
  * @param {number} eventId
  * @throws {AppError} if the event doesn't exist
  */
@@ -361,7 +480,12 @@ export function deleteEvent(eventId) {
   if (index === -1) {
     throw new AppError(`Event ${eventId} not found.`, 404, 'NOT_FOUND');
   }
-  events.splice(index, 1);
+  const [removed] = events.splice(index, 1);
+  removeEventRows(reservations, eventId);
+  removeEventRows(interests, eventId);
+  if (removed.imgEvent) {
+    void deleteEventImage(removed.imgEvent);
+  }
 }
 
 /**

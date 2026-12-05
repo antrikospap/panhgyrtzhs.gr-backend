@@ -4,11 +4,14 @@ import { AppError } from '../middleware/errorHandler.js';
 import { ApprovalStatus, UserRole } from '../config/constants.js';
 import { registrationRequests } from '../data/registrationRequests.js';
 import { providerDocuments } from '../data/providerDocuments.js';
-import { getNextId } from '../utils/helpers.js';
+import { createIdSequence } from '../utils/ids.js';
 import { uniqueUsernameCandidates, usernameBase } from '../utils/usernames.js';
 import { registerAccount } from './authService.js';
 import { setProviderDetails } from './usersService.js';
 import { sendProviderApprovedNotice, sendProviderRejectedNotice } from './emailService.js';
+
+const nextRequestId = createIdSequence(registrationRequests);
+const nextDocumentId = createIdSequence(providerDocuments);
 
 /**
  * Provider onboarding.
@@ -22,8 +25,9 @@ import { sendProviderApprovedNotice, sendProviderRejectedNotice } from './emailS
  *      user-update hook) and stores the provider profile fields. requireAuth reads the role from the
  *      store on every request, so it applies immediately; the next login lands on /providers/{id}.
  *      Rejection keeps the account as a normal user. The applicant is emailed either way.
- *   3. If the applicant's account is deleted (account deletion, the 24h purge of unverified accounts,
- *      or a new sign-up replacing an unverified one), its PENDING requests are withdrawn
+ *   3. If the applicant's account is deleted (account deletion or the 24h purge of unverified
+ *      accounts), its PENDING requests are withdrawn. A later sign-up with the same email never
+ *      replaces the account, so it never withdraws the request either
  *      (withdrawPendingRequests, called by the user-delete hook in config/auth.js).
  */
 
@@ -112,7 +116,7 @@ export async function submitProviderSignup(data, headers = {}) {
 
     if (account.userId !== null) {
       const request = {
-        id: getNextId(registrationRequests),
+        id: nextRequestId(),
         userId: account.userId,
         providerName: organization.trim(),
         fullName: fullName.trim(),
@@ -127,7 +131,7 @@ export async function submitProviderSignup(data, headers = {}) {
       };
       registrationRequests.push(request);
       verificationFiles.forEach((url, index) => {
-        providerDocuments.push({ id: getNextId(providerDocuments), requestId: request.id, name: documentName(url, index), url });
+        providerDocuments.push({ id: nextDocumentId(), requestId: request.id, name: documentName(url, index), url });
       });
     }
     return { email: account.email, status: ApprovalStatus.PENDING };

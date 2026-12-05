@@ -6,22 +6,6 @@ import { AuthRules, UserRole } from '../config/constants.js';
 import { readEmailTokenPayload } from '../utils/emailTokens.js';
 
 /**
- * Deletes a still-unverified account registered with this email, if there is one.
- * Called before sign-up so that the person who actually controls the inbox can always register:
- * whoever signed up earlier without verifying (possibly someone else using this email) loses the
- * pending account, and the verification link sent for it stops working (the token is bound to the
- * deleted account's id). Verified accounts are never touched.
- * @param {string} normalizedEmail
- */
-async function discardUnverifiedAccount(normalizedEmail) {
-  const context = await auth.$context;
-  const existing = await context.internalAdapter.findUserByEmail(normalizedEmail);
-  if (existing && !existing.user.emailVerified) {
-    await context.internalAdapter.deleteUser(existing.user.id);
-  }
-}
-
-/**
  * Better Auth sign-in error codes (email and username sign-in) that all mean "login rejected".
  * They are answered with one standard message so the response never reveals whether the account
  * exists, the password was right, the email is unverified or the account is banned
@@ -205,11 +189,12 @@ const INVALID_VERIFICATION_CODES = new Set(['INVALID_TOKEN', 'TOKEN_EXPIRED', 'U
 /**
  * Registers a new user account with email + password + username and sends a verification email.
  *
- * To prevent user enumeration, an email that is already registered (and verified) gets the same
+ * To prevent user enumeration, an email that is already registered (verified or not) gets the same
  * result (Better Auth returns a synthetic user and notifies the real owner by email instead).
  * The result therefore never includes the account id or any session/token.
- * An existing UNVERIFIED account with this email is replaced by the new sign-up (see
- * discardUnverifiedAccount), so nobody can pre-register someone else's email.
+ * An existing UNVERIFIED account is never replaced, so nobody can cancel someone else's pending
+ * sign-up. Someone who pre-registered another person's email gains nothing: the account can't log in
+ * until verified, the owner reclaims it by password reset, and the 24h purge deletes it otherwise.
  *
  * @param {{username: string, email: string, password: string}} data - validated sign-up fields
  * @param {import('http').IncomingHttpHeaders} [headers] - incoming request headers (IP, user agent)
@@ -222,12 +207,12 @@ export async function signUp({ username, email, password }, headers = {}) {
 }
 
 /**
- * Creates an account through Better Auth (the shared core of user and provider sign-up): replaces a
- * still-unverified account with the same email (discardUnverifiedAccount), creates the account with
- * role USER and sends the verification email.
+ * Creates an account through Better Auth (the shared core of user and provider sign-up) with role
+ * USER and sends the verification email.
  *
- * For an email that is already registered, Better Auth answers with a SYNTHETIC user that is never
- * stored (and emails the real owner instead), so callers can give the exact same response. This
+ * For an email that is already registered (verified OR still pending), Better Auth answers with a
+ * SYNTHETIC user that is never stored, and the onExistingUserSignUp hook (config/auth.js) emails the
+ * owner instead; the existing account is never touched. So callers can give the exact same response. This
  * function tells the two apart for the caller: `userId` is null when no account was created.
  * Never expose `userId` to the client.
  *
@@ -241,7 +226,6 @@ export async function signUp({ username, email, password }, headers = {}) {
 export async function registerAccount({ username, name = username, email, password }, headers = {}) {
   const normalizedEmail = email.trim().toLowerCase();
 
-  await discardUnverifiedAccount(normalizedEmail);
   const result = await auth.api.signUpEmail({
     body: { name, username, email: normalizedEmail, password },
     headers: fromNodeHeaders(headers),
@@ -280,9 +264,9 @@ export async function resendVerificationEmail(email, headers = {}) {
  * Verifies a user's email address using the token from the verification link.
  * Verifying an already-verified email succeeds again (idempotent).
  * Does not sign the user in; login is a separate step.
- * Email-change tokens are refused here: they belong to GET /email-change (services/accountService.js).
+ * Email-change tokens are refused here: they belong to POST /email-change (services/accountService.js).
  *
- * @param {string} token - token from GET /usersignup?token=...
+ * @param {string} token - token from the verification link, sent by POST /usersignup/verify
  * @param {import('http').IncomingHttpHeaders} [headers]
  * @returns {Promise<{emailVerified: true}>}
  * @throws {AppError} 400 INVALID_TOKEN / TOKEN_EXPIRED when the link is invalid or expired

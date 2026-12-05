@@ -43,6 +43,7 @@ const router = Router();
 router.post(
   '/login',
   loginLimiter,
+  rejectUnknownFields('body', ['email', 'username', 'password']),
   requireExactlyOne('body', ['email', 'username']),
   validate('body', {
     email: { required: false, validator: isValidEmail, message: 'A valid email address is required.' },
@@ -61,6 +62,7 @@ router.post(
   loginAccountLimiter,
   authController.login,
 );
+router.all('/login', methodNotAllowed('POST'));
 
 /**
  * Password reset by email (also how an inbox owner reclaims an account someone else registered
@@ -71,6 +73,7 @@ router.post(
 router.post(
   '/password-reset',
   emailRequestLimiter,
+  rejectUnknownFields('body', ['email']),
   validate('body', {
     email: { required: true, validator: isValidEmail, message: 'A valid email address is required.' },
   }),
@@ -90,6 +93,7 @@ router.get(
 router.post(
   '/password-reset/confirm',
   tokenLimiter,
+  rejectUnknownFields('body', ['token', 'newPassword']),
   validate('body', {
     token: { required: true, validator: isNonEmptyString, message: 'A reset token is required.' },
     newPassword: {
@@ -100,12 +104,15 @@ router.post(
   }),
   authController.resetPassword,
 );
+router.all('/password-reset', methodNotAllowed('GET', 'HEAD', 'POST'));
+router.all('/password-reset/confirm', methodNotAllowed('POST'));
 
 /**
  * POST /logout — ends the current session and clears the cookie. Idempotent: 200 even without a session.
  * Deliberately has no auth limiter (only the global apiLimiter): logging out must always be possible.
  */
 router.post('/logout', authController.logout);
+router.all('/logout', methodNotAllowed('POST'));
 
 /** A password field: a string of at most the maximum length (a wrong one is just a wrong password). */
 const passwordField = (value) => typeof value === 'string' && value.length <= AuthRules.PASSWORD_MAX_LENGTH;
@@ -179,23 +186,37 @@ router.delete(
 );
 router.all('/users/:username/sessions/:sessionid', methodNotAllowed('DELETE'));
 
+/** The body of the link confirmations: { token } and nothing else. */
+const tokenBody = (message) => [
+  rejectUnknownFields('body', ['token']),
+  validate('body', { token: { required: true, validator: isNonEmptyString, message } }),
+];
+
 /**
- * GET /email-change?token=... — target of both email-change links: first the approval sent to the
- * current address, then the confirmation sent to the new address. Public (the link may be opened on
- * another device), rate limited like the other links.
+ * POST /email-change { token } — completes one step of an email change: first the approval link sent
+ * to the current address, then the confirmation link sent to the new address. The email links open
+ * the frontend's /email-change page, which sends this POST when the user clicks Confirm. It changes
+ * state, so it is a POST (origin-checked against CSRF; a GET could be fired by mail scanners or
+ * other sites). Public (the link may be opened on another device), rate limited like the other links.
  */
-router.get(
+router.post(
   '/email-change',
   tokenLimiter,
-  validate('query', {
-    token: { required: true, validator: isNonEmptyString, message: 'An email change token is required.' },
-  }),
+  ...tokenBody('An email change token is required.'),
   accountController.confirmEmailChange,
 );
+router.all('/email-change', methodNotAllowed('POST'));
 
+/**
+ * POST /usersignup — { username, email, password }. Same 201 response whether or not the email is
+ * registered (verified or pending); an existing account is never replaced. Sends an email to the
+ * target address either way, so it is limited per IP (signupLimiter) AND per target email
+ * (emailRecipientLimiter, after the validation so the email is a valid string).
+ */
 router.post(
   '/usersignup',
   signupLimiter,
+  rejectUnknownFields('body', ['username', 'email', 'password']),
   validate('body', {
     username: {
       required: true,
@@ -209,6 +230,7 @@ router.post(
       message: `Password must be ${AuthRules.PASSWORD_MIN_LENGTH}-${AuthRules.PASSWORD_MAX_LENGTH} characters long.`,
     },
   }),
+  emailRecipientLimiter,
   authController.signUp,
 );
 
@@ -216,7 +238,9 @@ router.post(
  * POST /providersignup — a guest applies as a provider (services/providerRegistrationService.js).
  * Creates a normal account (role USER, username generated from the organization) plus a PENDING
  * registration request for the admins. Same response whether or not the email is registered.
- * Shares the sign-up rate limit with POST /usersignup.
+ * Shares the sign-up rate limit with POST /usersignup, and is limited per target email
+ * (emailRecipientLimiter) like every route that sends an email. An existing account with this
+ * email (verified or pending) is never replaced, so its pending request is never withdrawn.
  */
 const PROVIDER_SIGNUP_FIELDS = ['fullName', 'organization', 'email', 'phone', 'area', 'password', 'verificationFiles'];
 const { FULL_NAME_MAX_LENGTH, ORGANIZATION_MAX_LENGTH, AREA_MAX_LENGTH, MAX_VERIFICATION_FILES } = ProviderRegistrationRules;
@@ -246,26 +270,36 @@ router.post(
       message: `verificationFiles must list 1-${MAX_VERIFICATION_FILES} https:// links to the verification documents.`,
     },
   }),
+  emailRecipientLimiter,
   providerRegistrationController.providerSignup,
 );
 
-router.get(
-  '/usersignup',
+// Only POST (the sign-up above) lives on /usersignup: the old GET /usersignup?token= link is gone.
+router.all('/usersignup', methodNotAllowed('POST'));
+
+/**
+ * POST /usersignup/verify { token } — verifies the email address of a new account. The verification
+ * email links to the frontend's /verify-email page, which sends this POST when the user clicks
+ * Confirm (a POST, never a GET: it changes state). Rate limited like the other links.
+ */
+router.post(
+  '/usersignup/verify',
   tokenLimiter,
-  validate('query', {
-    token: { required: true, validator: isNonEmptyString, message: 'A verification token is required.' },
-  }),
+  ...tokenBody('A verification token is required.'),
   authController.verifyEmail,
 );
+router.all('/usersignup/verify', methodNotAllowed('POST'));
 
 router.post(
   '/usersignup/resend-verification',
   emailRequestLimiter,
+  rejectUnknownFields('body', ['email']),
   validate('body', {
     email: { required: true, validator: isValidEmail, message: 'A valid email address is required.' },
   }),
   emailRecipientLimiter,
   authController.resendVerificationEmail,
 );
+router.all('/usersignup/resend-verification', methodNotAllowed('POST'));
 
 export default router;

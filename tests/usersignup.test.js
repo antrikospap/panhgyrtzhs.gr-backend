@@ -1,5 +1,6 @@
 /**
- * Integration tests for user sign-up and email verification (POST/GET /usersignup).
+ * Integration tests for user sign-up (POST /usersignup) and email verification (POST /usersignup/verify,
+ * sent by the frontend /verify-email page the email links to).
  * Uses Node's built-in test runner and fetch against the real Express app on a random port.
  * Run with: npm test
  */
@@ -35,7 +36,18 @@ const signUp = (body) =>
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
 
-const verify = (query) => fetch(`${baseUrl}/usersignup${query}`);
+/**
+ * What the frontend /verify-email page does after the user clicks Confirm: POST /usersignup/verify
+ * with the token from the link's query string ("?token=..."; an empty query sends no token).
+ */
+const verify = (query, headers = {}) => {
+  const token = new URLSearchParams(query).get('token');
+  return fetch(`${baseUrl}/usersignup/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(token === null ? {} : { token }),
+  });
+};
 
 const resend = (body) =>
   fetch(`${baseUrl}/usersignup/resend-verification`, {
@@ -110,11 +122,12 @@ describe('POST /usersignup', () => {
     assert.deepEqual(profile, { id: 11, username: 'giorgos_p', email, role: 'USER', isBanned: false });
   });
 
-  it('emails a verification link pointing to GET /usersignup', () => {
+  it('emails a verification link to the frontend /verify-email page (never to the API)', () => {
     const link = latestVerificationLink(email);
     assert.ok(link, 'verification email sent');
     const url = new URL(link);
-    assert.equal(url.pathname, '/usersignup');
+    assert.equal(url.origin, 'http://localhost:5173', 'the frontend (FRONTEND_URL)');
+    assert.equal(url.pathname, '/verify-email');
     assert.ok(url.searchParams.get('token'));
   });
 
@@ -141,10 +154,13 @@ describe('POST /usersignup', () => {
     assert.equal(body.error, 'USERNAME_IS_ALREADY_TAKEN');
   });
 
-  it('ignores a client-supplied role', async () => {
-    const res = await signUp({ username: 'sneaky', email: 'sneaky@example.gr', password: 'Festival2026!', role: 'ADMIN' });
-    assert.equal(res.status, 201);
-    assert.equal(authDb.user.find((u) => u.email === 'sneaky@example.gr').role, 'USER');
+  it('refuses a client-supplied role or any other unknown field (400) and creates nothing', async () => {
+    for (const extra of [{ role: 'ADMIN' }, { isBanned: false }, { emailVerified: true }]) {
+      const res = await signUp({ username: 'sneaky', email: 'sneaky@example.gr', password: 'Festival2026!', ...extra });
+      assert.equal(res.status, 400, JSON.stringify(extra));
+      assert.equal((await res.json()).error, 'VALIDATION_ERROR');
+    }
+    assert.equal(authDb.user.some((u) => u.email === 'sneaky@example.gr'), false);
   });
 
   const invalidBodies = [
@@ -177,7 +193,7 @@ describe('POST /usersignup', () => {
   });
 });
 
-describe('GET /usersignup (email verification)', () => {
+describe('POST /usersignup/verify (email verification)', () => {
   const email = 'giorgos.p@example.gr';
 
   it('verifies the email from the link and returns 200', async () => {
@@ -218,6 +234,40 @@ describe('GET /usersignup (email verification)', () => {
     assert.equal(res.status, 400);
     assert.equal((await res.json()).error, 'VALIDATION_ERROR');
   });
+
+  it('never verifies through a GET: the old link URLs answer 405 and change nothing', async () => {
+    const email2 = 'get-link@example.gr';
+    assert.equal((await signUp({ username: 'get_link', email: email2, password: 'Festival2026!' })).status, 201);
+    const token = new URL(latestVerificationLink(email2)).searchParams.get('token');
+
+    for (const path of [`/usersignup?token=${encodeURIComponent(token)}`, `/usersignup/verify?token=${encodeURIComponent(token)}`]) {
+      const res = await fetch(`${baseUrl}${path}`);
+      assert.equal(res.status, 405, path);
+      assert.equal(res.headers.get('allow'), 'POST');
+    }
+    assert.equal(authDb.user.find((u) => u.email === email2).emailVerified, false, 'still unverified');
+  });
+
+  it('refuses the confirmation from another website (403 INVALID_ORIGIN, CSRF)', async () => {
+    const email3 = 'csrf-link@example.gr';
+    assert.equal((await signUp({ username: 'csrf_link', email: email3, password: 'Festival2026!' })).status, 201);
+    const link = new URL(latestVerificationLink(email3));
+
+    const res = await verify(link.search, { Origin: 'https://evil.example' });
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).error, 'INVALID_ORIGIN');
+    assert.equal(authDb.user.find((u) => u.email === email3).emailVerified, false);
+  });
+
+  it('refuses unknown body fields (400)', async () => {
+    const res = await fetch(`${baseUrl}/usersignup/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'x', emailVerified: true }),
+    });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error, 'VALIDATION_ERROR');
+  });
 });
 
 describe('POST /usersignup/resend-verification', () => {
@@ -243,7 +293,7 @@ describe('POST /usersignup/resend-verification', () => {
     assert.equal(verificationMailCount(email), sentBefore + 1);
 
     const link = new URL(latestVerificationLink(email));
-    assert.equal(link.pathname, '/usersignup');
+    assert.equal(link.pathname, '/verify-email');
     const verified = await verify(link.search);
     assert.equal(verified.status, 200);
     assert.equal(authDb.user.find((u) => u.email === email).emailVerified, true);

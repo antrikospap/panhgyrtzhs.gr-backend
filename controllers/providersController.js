@@ -1,8 +1,8 @@
-import { events } from '../data/events.js';
 import * as usersService from '../services/usersService.js';
 import * as eventsService from '../services/eventsService.js';
 import * as eventDeletionService from '../services/eventDeletionService.js';
 import * as subscriptionService from '../services/subscriptionService.js';
+import * as imageStorageService from '../services/imageStorageService.js';
 import { successResponse } from '../utils/responses.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { asyncHandler } from '../utils/helpers.js';
@@ -32,6 +32,18 @@ export const getProviderHome = asyncHandler(async (req, res) => {
 
 
 /**
+ * 2. POST /providers/{providerid}/event-images - Upload and optimize an event banner image
+ */
+export const uploadEventImage = asyncHandler(async (req, res) => {
+  if (!req.file) {
+    throw new AppError('An image file is required in the "image" field.', 400, 'VALIDATION_ERROR');
+  }
+
+  const uploaded = await imageStorageService.uploadEventImage(req.file.buffer);
+  return res.status(201).json(successResponse(uploaded, 'Event image uploaded successfully.'));
+});
+
+/**
  * 2. POST /providers/{providerid}/events - Create an event by a provider (createProviderEvent)
  */
 export const createProviderEvent = asyncHandler(async (req, res) => {
@@ -44,16 +56,21 @@ export const createProviderEvent = asyncHandler(async (req, res) => {
 });
 
 /**
+ * GET /providers/{providerid}/events - The provider's own events in every status (listProviderEvents)
+ */
+export const listProviderEvents = asyncHandler(async (req, res) => {
+  const providerId = parseInt(req.params.providerid, 10);
+  res.status(200).json(successResponse(eventsService.getProviderEvents(providerId)));
+});
+
+/**
  * 3. PUT /providers/{providerid}/events/{eventid} - Update an existing event (updateEvent)
  */
 export const updateEvent = asyncHandler(async (req, res) => {
   const providerId = parseInt(req.params.providerid, 10);
   const eventId = parseInt(req.params.eventid, 10);
 
-  const existing = events.find((e) => e.eventID === eventId && e.providerId === providerId);
-  if (!existing) {
-    throw new AppError('Event not found or unauthorized', 404, 'NOT_FOUND');
-  }
+  eventsService.getProviderEventById(providerId, eventId);
 
   // Delegates to eventsService so mass-assignment protection and the "providers may only
   // edit a PENDING event" rule are enforced the same way as everywhere else in the app.
@@ -77,7 +94,17 @@ export const deleteEvent = asyncHandler(async (req, res) => {
 });
 
 /**
- * 5. POST /providers/{providerid}/subscription - Pay for a new monthly subscription
+ * 5. GET /providers/{providerid}/subscription - Return the current subscription (or null)
+ */
+export const getSubscription = asyncHandler(async (req, res) => {
+  const providerId = parseInt(req.params.providerid, 10);
+  const subscription = subscriptionService.getSubscription(providerId);
+
+  return res.status(200).json(successResponse(subscription));
+});
+
+/**
+ * 6. POST /providers/{providerid}/subscription - Pay for a new monthly subscription
  */
 export const createSubscription = asyncHandler(async (req, res) => {
   const providerId = parseInt(req.params.providerid, 10);
