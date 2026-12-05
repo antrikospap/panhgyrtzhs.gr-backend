@@ -7,7 +7,7 @@ import { sessionCookieForMockUser, startServer, apiClient } from './helpers.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -46,8 +46,10 @@ async function makeTestImage({ width = 400, height = 250, format = 'png' } = {})
   return format === 'jpeg' ? pipeline.jpeg().toBuffer() : pipeline.png().toBuffer();
 }
 
+// Runs asynchronously on purpose: spawnSync would freeze this process (and the test server in it) for
+// seconds, so the server drops idle keep-alive sockets and a later fetch fails with ECONNRESET.
 function loadStorageModule(env, inline = `await import(${JSON.stringify(storageModule)});`) {
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', inline], {
+  const options = {
     cwd: backendRoot,
     env: {
       PATH: process.env.PATH,
@@ -55,8 +57,12 @@ function loadStorageModule(env, inline = `await import(${JSON.stringify(storageM
       ...env,
     },
     encoding: 'utf8',
+  };
+  return new Promise((resolve) => {
+    execFile(process.execPath, ['--input-type=module', '-e', inline], options, (error, stdout, stderr) => {
+      resolve({ ok: !error, output: `${stdout}${stderr}` });
+    });
   });
-  return { ok: result.status === 0, output: `${result.stdout}${result.stderr}` };
 }
 
 let server;
@@ -335,18 +341,18 @@ describe('Cloudflare R2 S3 adapter & startup configuration', () => {
     assert.equal(cfg.publicUrl, 'https://media.panhgyrtzhs.gr');
   });
 
-  it('refuses ephemeral storage or placeholder R2 config in production, and disables safely when unset', () => {
+  it('refuses ephemeral storage or placeholder R2 config in production, and disables safely when unset', async () => {
     for (const mode of ['local', 'memory']) {
-      const { ok, output } = loadStorageModule({ NODE_ENV: 'production', IMAGE_STORAGE: mode });
+      const { ok, output } = await loadStorageModule({ NODE_ENV: 'production', IMAGE_STORAGE: mode });
       assert.equal(ok, false);
       assert.match(output, /not allowed in production/);
     }
 
-    const badMode = loadStorageModule({ NODE_ENV: 'test', IMAGE_STORAGE: 'ftp' });
+    const badMode = await loadStorageModule({ NODE_ENV: 'test', IMAGE_STORAGE: 'ftp' });
     assert.equal(badMode.ok, false);
     assert.match(badMode.output, /IMAGE_STORAGE must be one of/);
 
-    const r2Placeholder = loadStorageModule({
+    const r2Placeholder = await loadStorageModule({
       NODE_ENV: 'production',
       IMAGE_STORAGE: 'r2',
       R2_ACCOUNT_ID: 'your-cloudflare-account-id',
@@ -358,7 +364,7 @@ describe('Cloudflare R2 S3 adapter & startup configuration', () => {
     assert.equal(r2Placeholder.ok, false);
     assert.match(r2Placeholder.output, /placeholder/);
 
-    const r2Valid = loadStorageModule({
+    const r2Valid = await loadStorageModule({
       NODE_ENV: 'production',
       IMAGE_STORAGE: 'r2',
       R2_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
@@ -369,7 +375,7 @@ describe('Cloudflare R2 S3 adapter & startup configuration', () => {
     });
     assert.equal(r2Valid.ok, true, r2Valid.output);
 
-    const disabledCheck = loadStorageModule(
+    const disabledCheck = await loadStorageModule(
       { NODE_ENV: 'production' },
       `const m = await import(${JSON.stringify(storageModule)});
        if (m.getImageStorage() !== 'disabled') process.exit(2);
