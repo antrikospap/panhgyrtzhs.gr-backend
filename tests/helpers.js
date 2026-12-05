@@ -22,6 +22,7 @@ for (const name of [
   'TOKEN_RATE_LIMIT_MAX',
   'ACCOUNT_PASSWORD_RATE_LIMIT_MAX',
   'EMAIL_CHANGE_RATE_LIMIT_MAX',
+  'IMAGE_UPLOAD_RATE_LIMIT_MAX',
 ]) {
   process.env[name] ??= '1000';
 }

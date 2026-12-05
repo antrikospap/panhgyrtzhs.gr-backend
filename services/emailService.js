@@ -29,6 +29,8 @@ import nodemailer from 'nodemailer';
 /** Allowed EMAIL_TRANSPORT values. */
 export const EmailTransport = Object.freeze({
   SMTP: 'smtp',
+  RESEND: 'resend',
+  BREVO: 'brevo',
   CONSOLE: 'console',
   MEMORY: 'memory',
   DISABLED: 'disabled',
@@ -46,8 +48,158 @@ const SANDBOX_SMTP_HOSTS = Object.freeze(['sandbox.smtp.mailtrap.io']);
 /** Port on which SMTP uses TLS from the first byte (implicit TLS); other ports upgrade with STARTTLS. */
 const SMTPS_PORT = 465;
 
+const DEFAULT_RESEND_API_URL = 'https://api.resend.com/emails';
+const DEFAULT_BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
+const HTTP_TIMEOUT_MS = 10_000;
+
 /** Maximum number of emails kept in the dev outbox (oldest are dropped first). */
 export const EMAIL_OUTBOX_LIMIT = 100;
+
+/**
+ * Checks whether an env value still holds an example placeholder (e.g. "your-resend-api-key").
+ * @param {string} value
+ * @returns {boolean}
+ */
+function isPlaceholderValue(value) {
+  const trimmed = value.trim();
+  return /^your-/i.test(trimmed) || trimmed.includes('<') || trimmed.includes('>');
+}
+
+/**
+ * Parses an email sender string ("Name <email@domain>" or "email@domain") into `{ email, name? }`.
+ * @param {string} raw
+ * @returns {{email: string, name?: string}}
+ * @throws {Error} when missing or invalid
+ */
+export function parseEmailAddress(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('EMAIL_FROM must be a valid email address or "Name <email@domain>".');
+  }
+  const trimmed = raw.trim();
+  const angleMatch = /^(.*)<([^<>]+)>$/.exec(trimmed);
+  let name;
+  let email;
+  if (angleMatch) {
+    name = angleMatch[1].trim().replace(/^["']|["']$/g, '').trim();
+    email = angleMatch[2].trim();
+  } else {
+    email = trimmed;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error(`EMAIL_FROM must contain a valid email address; got "${trimmed}".`);
+  }
+  if (isPlaceholderValue(email) || (name && isPlaceholderValue(name))) {
+    throw new Error(`EMAIL_FROM cannot use placeholder values; got "${trimmed}".`);
+  }
+  return name ? { email, name } : { email };
+}
+
+/**
+ * Validates an HTTPS email API endpoint URL (allows http:// outside production for local test stubs).
+ * @param {string} rawUrl
+ * @param {string} varName
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {string}
+ */
+function validateApiUrl(rawUrl, varName, env) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`${varName} must be a valid URL; got "${rawUrl}".`);
+  }
+  const isProd = env.NODE_ENV === 'production';
+  if (parsed.protocol !== 'https:' && (isProd || parsed.protocol !== 'http:')) {
+    throw new Error(`${varName} must use https://${isProd ? ' in production' : ' or http://'}.`);
+  }
+  if (parsed.search || parsed.hash || parsed.username || parsed.password) {
+    throw new Error(`${varName} must be a plain endpoint URL without query, fragment or credentials: "${rawUrl}".`);
+  }
+  return parsed.href;
+}
+
+/**
+ * Validates and builds configuration for the Resend HTTPS API transport.
+ * @param {NodeJS.ProcessEnv} [env=process.env]
+ * @returns {{apiKey: string, from: string, apiUrl: string}}
+ */
+export function createResendConfig(env = process.env) {
+  const missing = ['RESEND_API_KEY', 'EMAIL_FROM'].filter((key) => !env[key]?.trim());
+  if (missing.length > 0) {
+    throw new Error(`EMAIL_TRANSPORT=resend requires these environment variables: ${missing.join(', ')}.`);
+  }
+  const apiKey = env.RESEND_API_KEY.trim();
+  if (isPlaceholderValue(apiKey)) {
+    throw new Error('EMAIL_TRANSPORT=resend cannot use a placeholder value for RESEND_API_KEY.');
+  }
+  parseEmailAddress(env.EMAIL_FROM);
+  const apiUrl = validateApiUrl(env.RESEND_API_URL?.trim() || DEFAULT_RESEND_API_URL, 'RESEND_API_URL', env);
+  return { apiKey, from: env.EMAIL_FROM.trim(), apiUrl };
+}
+
+/**
+ * Validates and builds configuration for the Brevo HTTPS API transport.
+ * @param {NodeJS.ProcessEnv} [env=process.env]
+ * @returns {{apiKey: string, sender: {email: string, name?: string}, apiUrl: string}}
+ */
+export function createBrevoConfig(env = process.env) {
+  const missing = ['BREVO_API_KEY', 'EMAIL_FROM'].filter((key) => !env[key]?.trim());
+  if (missing.length > 0) {
+    throw new Error(`EMAIL_TRANSPORT=brevo requires these environment variables: ${missing.join(', ')}.`);
+  }
+  const apiKey = env.BREVO_API_KEY.trim();
+  if (isPlaceholderValue(apiKey)) {
+    throw new Error('EMAIL_TRANSPORT=brevo cannot use a placeholder value for BREVO_API_KEY.');
+  }
+  const sender = parseEmailAddress(env.EMAIL_FROM);
+  const apiUrl = validateApiUrl(env.BREVO_API_URL?.trim() || DEFAULT_BREVO_API_URL, 'BREVO_API_URL', env);
+  return { apiKey, sender, apiUrl };
+}
+
+/**
+ * Sends a plain-text transactional email via Resend's HTTPS API.
+ * @param {{apiKey: string, from: string, apiUrl: string}} config
+ * @param {{to: string, subject: string, text: string}} message
+ * @param {typeof fetch} [fetchImpl=fetch]
+ * @returns {Promise<void>}
+ */
+export async function sendViaResend({ apiKey, from, apiUrl }, { to, subject, text }, fetchImpl = fetch) {
+  const res = await fetchImpl(apiUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ from, to: [to], subject, text }),
+    signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    throw new Error(`Resend API responded with HTTP ${res.status}`);
+  }
+}
+
+/**
+ * Sends a plain-text transactional email via Brevo's HTTPS API.
+ * @param {{apiKey: string, sender: {email: string, name?: string}, apiUrl: string}} config
+ * @param {{to: string, subject: string, text: string}} message
+ * @param {typeof fetch} [fetchImpl=fetch]
+ * @returns {Promise<void>}
+ */
+export async function sendViaBrevo({ apiKey, sender, apiUrl }, { to, subject, text }, fetchImpl = fetch) {
+  const res = await fetchImpl(apiUrl, {
+    method: 'POST',
+    headers: {
+      'api-key': apiKey,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ sender, to: [{ email: to }], subject, textContent: text }),
+    signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    throw new Error(`Brevo API responded with HTTP ${res.status}`);
+  }
+}
 
 /**
  * Resolves the email transport from EMAIL_TRANSPORT / NODE_ENV.
@@ -113,8 +265,61 @@ function createSmtpClient() {
   return { client, from: process.env.EMAIL_FROM.trim() };
 }
 
+/**
+ * Parses the optional EMAIL_DAILY_LIMIT env variable. Returns null when unset/blank.
+ * @param {NodeJS.ProcessEnv} [env=process.env]
+ * @returns {number|null}
+ */
+export function resolveDailyLimit(env = process.env) {
+  const raw = env.EMAIL_DAILY_LIMIT?.trim();
+  if (!raw) return null;
+  const limit = Number(raw);
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new Error(`EMAIL_DAILY_LIMIT must be a positive integer; got "${raw}".`);
+  }
+  return limit;
+}
+
+/**
+ * Tracks how many emails have been sent in the current UTC day and enforces an optional cap.
+ * @param {number|null} limit
+ * @param {() => Date} [nowFn]
+ */
+export function createDailyQuota(limit, nowFn = () => new Date()) {
+  let day = '';
+  let count = 0;
+
+  const todayUtc = () => nowFn().toISOString().slice(0, 10);
+  const syncDay = () => {
+    const current = todayUtc();
+    if (day !== current) {
+      day = current;
+      count = 0;
+    }
+  };
+
+  return {
+    consume() {
+      if (!limit) return { allowed: true, count: 0, limit: null };
+      syncDay();
+      if (count >= limit) return { allowed: false, count, limit };
+      count += 1;
+      return { allowed: true, count, limit };
+    },
+    status() {
+      if (!limit) return { day: todayUtc(), count: 0, limit: null };
+      syncDay();
+      return { day, count, limit };
+    },
+  };
+}
+
 const transport = resolveTransport();
+const dailyLimit = resolveDailyLimit();
+const dailyQuota = createDailyQuota(dailyLimit);
 const smtp = transport === EmailTransport.SMTP ? createSmtpClient() : null;
+const resend = transport === EmailTransport.RESEND ? createResendConfig() : null;
+const brevo = transport === EmailTransport.BREVO ? createBrevoConfig() : null;
 
 if (transport === EmailTransport.CONSOLE) {
   console.warn('[email] Development email transport: emails, including verification and reset links, are printed to the console. Never use it on a real server.');
@@ -122,7 +327,7 @@ if (transport === EmailTransport.CONSOLE) {
   const reason = process.env.EMAIL_TRANSPORT?.trim()
     ? 'EMAIL_TRANSPORT=disabled'
     : 'EMAIL_TRANSPORT is not set and NODE_ENV is not "development" or "test"';
-  console.warn(`[email] Email delivery is disabled (${reason}): verification and password reset emails will not be sent. Set EMAIL_TRANSPORT=smtp and the SMTP_* variables to send them.`);
+  console.warn(`[email] Email delivery is disabled (${reason}): verification and password reset emails will not be sent. Set EMAIL_TRANSPORT=resend, brevo, or smtp to send them.`);
 }
 
 /**
@@ -150,6 +355,29 @@ async function deliver({ to, subject, text }) {
     return;
   }
 
+  if (!dailyQuota.consume().allowed) {
+    console.error(`[email] Daily email limit (${dailyLimit}) reached: "${subject}" was not sent.`);
+    return;
+  }
+
+  if (transport === EmailTransport.RESEND) {
+    try {
+      await sendViaResend(resend, { to, subject, text });
+    } catch (err) {
+      console.error(`[email] Failed to send "${subject}": ${err.message}`);
+    }
+    return;
+  }
+
+  if (transport === EmailTransport.BREVO) {
+    try {
+      await sendViaBrevo(brevo, { to, subject, text });
+    } catch (err) {
+      console.error(`[email] Failed to send "${subject}": ${err.message}`);
+    }
+    return;
+  }
+
   if (transport === EmailTransport.SMTP) {
     try {
       await smtp.client.sendMail({ from: smtp.from, to, subject, text });
@@ -173,6 +401,14 @@ async function deliver({ to, subject, text }) {
  */
 export function getEmailTransport() {
   return transport;
+}
+
+/**
+ * Current UTC-day email count and configured daily cap (if any).
+ * @returns {{day: string, count: number, limit: number|null}}
+ */
+export function getEmailDailyUsage() {
+  return dailyQuota.status();
 }
 
 /**

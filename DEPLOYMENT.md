@@ -17,13 +17,11 @@ Placeholders used below:
 
 These are not configuration mistakes you can fix in the dashboard. Each one needs a decision.
 
-- [ ] **BLOCKER: the free instance cannot send email.** Render's free web services block outbound
-  SMTP ports 25, 465 and 587. The app only sends email through SMTP (`EMAIL_TRANSPORT=smtp`), so on a
-  free instance no verification email is sent and **nobody can finish signing up**. A password reset
-  or an email change cannot work either. Options:
-  - use a paid instance (ports 465 and 587 work there; port 25 is reported blocked on all instances), or
-  - add an HTTPS email-API transport to `services/emailService.js` (Brevo, Resend, Postmark, Mailgun
-    and SendGrid all offer one). Code change needed. Decision: `<paid instance | email API>`
+- [x] **Solved: HTTPS email API transports (`resend` / `brevo`) work on Render's free tier.**
+  Render's free web services block outbound SMTP ports 25, 465 and 587, so `EMAIL_TRANSPORT=smtp`
+  needs a paid instance. `services/emailService.js` now also supports `EMAIL_TRANSPORT=resend`
+  (`RESEND_API_KEY` + `EMAIL_FROM`) and `EMAIL_TRANSPORT=brevo` (`BREVO_API_KEY` + `EMAIL_FROM`),
+  which send over outbound HTTPS (port 443) and work on the free instance without extra packages.
 - [ ] **BLOCKER: all data lives in memory.** Users, sessions, events, reservations and rate-limit
   counters are lost whenever the process restarts: every deploy, every crash and, on the free
   instance, every spin-down after 15 minutes without traffic. Everyone who signed up is then gone and
@@ -109,11 +107,13 @@ value is missing or unsafe; section 9 lists the error messages.
 | `TRUSTED_ORIGINS` | `<frontend-origin>`; comma-separate several, e.g. a custom domain and the onrender.com name | Yes |
 | `FRONTEND_URL` | `<frontend-url>` (https; the frontend's public base URL, with its sub-folder if any). Every email link opens one of its pages | Yes |
 | `CROSS_SITE_COOKIES` | `false` for setups A and B, `true` for setup C | Yes (explicit) |
-| `EMAIL_TRANSPORT` | `smtp` (only transport that delivers in production; see section 0) | Yes |
-| `SMTP_HOST` | Provider's SMTP host (never `sandbox.smtp.mailtrap.io`: refused in production) | With smtp |
-| `SMTP_PORT` | `587` (STARTTLS) or `465` (TLS) | With smtp |
-| `SMTP_USER` / `SMTP_PASS` | Provider credentials (mark as secret) | With smtp |
-| `EMAIL_FROM` | `<sender>` (must be a sender verified at the provider) | With smtp |
+| `EMAIL_TRANSPORT` | `resend`, `brevo`, or `smtp` (only transports that deliver in production; `resend`/`brevo` work on free tier) | Yes |
+| `RESEND_API_KEY` | Resend API key (mark as secret) | With `resend` |
+| `BREVO_API_KEY` | Brevo API key (mark as secret) | With `brevo` |
+| `SMTP_HOST` | Provider's SMTP host (never `sandbox.smtp.mailtrap.io`: refused in production) | With `smtp` |
+| `SMTP_PORT` | `587` (STARTTLS) or `465` (TLS) | With `smtp` |
+| `SMTP_USER` / `SMTP_PASS` | Provider credentials (mark as secret) | With `smtp` |
+| `EMAIL_FROM` | `<sender>` (must be verified at the provider; shared by `resend`, `brevo`, `smtp`) | With `resend`/`brevo`/`smtp` |
 | `RATE_LIMIT_*`, `*_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW_MS` | Optional. The defaults suit production; see `.env.example` | No |
 
 - [ ] All values set. **Changing `BETTER_AUTH_SECRET` later logs every user out** and invalidates every emailed link.
@@ -211,7 +211,9 @@ The server stops at startup on unsafe settings. Find the message in Render's log
 | `TRUSTED_ORIGINS must use https:// in production` / `without a path` / `wildcards` | Use exact https origins like `https://panhgyrtzhs.gr` |
 | `FRONTEND_URL is not set` / `FRONTEND_URL must use https:// in production` | Set the frontend's public https URL |
 | `CROSS_SITE_COOKIES=true requires TRUSTED_ORIGINS` | Add the frontend origin, or set `CROSS_SITE_COOKIES=false` |
-| `EMAIL_TRANSPORT="console" is not allowed in production` | Set `EMAIL_TRANSPORT=smtp` (or `disabled` while testing) |
+| `EMAIL_TRANSPORT="console" is not allowed in production` | Set `EMAIL_TRANSPORT=resend`, `brevo`, or `smtp` (or `disabled` while testing) |
+| `EMAIL_TRANSPORT=resend requires these environment variables` | Set `RESEND_API_KEY` and `EMAIL_FROM` (without placeholders) |
+| `EMAIL_TRANSPORT=brevo requires these environment variables` | Set `BREVO_API_KEY` and `EMAIL_FROM` (without placeholders) |
 | `EMAIL_TRANSPORT=smtp requires these environment variables` | Set the listed SMTP variables |
 | `SMTP_HOST="sandbox.smtp.mailtrap.io" is a testing sandbox` | Use a real provider |
 
@@ -231,7 +233,6 @@ The server stops at startup on unsafe settings. Find the message in Render's log
 ## Known limitations to track
 
 - In-memory storage (users, sessions, events, rate limits): lost on restart, one instance only.
-- No HTTP email API transport yet: email needs SMTP, which free Render instances block.
 - No dedicated `/health` endpoint.
 - Existing users cannot apply as providers yet (only guests through `POST /providersignup`).
 - Uploaded verification documents are links (`verificationFiles`); there is no file upload storage.

@@ -3,6 +3,8 @@ import * as providersController from '../controllers/providersController.js';
 import * as eventDeletionController from '../controllers/eventDeletionController.js';
 import * as providerRegistrationController from '../controllers/providerRegistrationController.js';
 import { requireAuth, requireRole, requireSelfOrAdmin, methodNotAllowed } from '../middleware/auth.js';
+import { imageUploadLimiter } from '../middleware/security.js';
+import { uploadSingleEventImage } from '../middleware/upload.js';
 import { rejectUnknownFields, validate } from '../middleware/validation.js';
 import { isPositiveIntegerString, isTextUpTo, isValidEnumValue } from '../utils/validators.js';
 import { ApprovalStatus, UserRole, DeletionRequestRules, PaymentMethod, ProviderRegistrationRules } from '../config/constants.js';
@@ -88,6 +90,21 @@ router.all(PROVIDER_HOME, methodNotAllowed('GET', 'HEAD'));
  */
 const providerParams = validate('params', idParam('providerid'));
 const providerEventParams = validate('params', { ...idParam('providerid'), ...idParam('eventid') });
+
+/**
+ * /providers/{providerid}/event-images
+ *   POST - upload an optional event banner image (multipart/form-data field `image`), returning { url, key }
+ */
+const PROVIDER_EVENT_IMAGES = '/providers/:providerid/event-images';
+router.all(PROVIDER_EVENT_IMAGES, ...providerOnly);
+router.post(
+  PROVIDER_EVENT_IMAGES,
+  providerParams,
+  imageUploadLimiter,
+  uploadSingleEventImage,
+  providersController.uploadEventImage,
+);
+router.all(PROVIDER_EVENT_IMAGES, methodNotAllowed('POST'));
 
 /**
  * /providers/{providerid}/events

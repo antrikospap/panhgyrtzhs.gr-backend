@@ -12,13 +12,21 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { events } = await import('../data/events.js');
+const { interests } = await import('../data/interests.js');
+const { ratings } = await import('../data/ratings.js');
 const { reservations } = await import('../data/reservations.js');
 const { payments } = await import('../data/payments.js');
 
 /** A published event far in the future and one in the past, owned by provider 5. */
 const UPCOMING_ID = 9901;
 const PAST_ID = 9902;
-const testEvent = (eventID, date) => ({
+const MY_EVENTS_ID = 9903;
+const PENDING_ID = 9904;
+const REJECTED_ID = 9905;
+const INTEREST_ID = 9906;
+const DUP_RESERVE_ID = 9907;
+const RERATE_ID = 9908;
+const testEvent = (eventID, date, status = 'APPROVED') => ({
   eventID,
   eventTitle: `Test event ${eventID}`,
   providerId: 5,
@@ -34,7 +42,7 @@ const testEvent = (eventID, date) => ({
   ticketsSold: 0,
   rating: 0,
   category: 'MUSIC',
-  status: 'APPROVED',
+  status,
 });
 
 const USER_ID = '9101';
@@ -50,7 +58,16 @@ let provider5;
 let admin;
 
 before(async () => {
-  events.push(testEvent(UPCOMING_ID, '2099-06-01'), testEvent(PAST_ID, '2000-01-01'));
+  events.push(
+    testEvent(UPCOMING_ID, '2099-06-01'),
+    testEvent(PAST_ID, '2000-01-01'),
+    testEvent(MY_EVENTS_ID, '2099-06-01'),
+    testEvent(PENDING_ID, '2099-06-01', 'PENDING'),
+    testEvent(REJECTED_ID, '2000-01-01', 'REJECTED'),
+    testEvent(INTEREST_ID, '2099-06-01'),
+    testEvent(DUP_RESERVE_ID, '2099-06-01'),
+    testEvent(RERATE_ID, '2000-01-01'),
+  );
   server = await startServer();
   api = apiClient(server.baseUrl);
   user = await sessionCookieFor({ id: USER_ID, role: 'USER' });
@@ -203,5 +220,154 @@ describe('the account owner (USER) can use every route', () => {
       method: 'POST', cookie: user, body: { numberOfTickets: 1, paymentMethod: 'CARD' },
     });
     assert.equal(again.status, 409);
+  });
+});
+
+describe('POST /users/:userid/my-events (end-to-end)', () => {
+  it('adds an event as INTERESTED and reflects it in GET /my-events', async () => {
+    const res = await api(`/users/${USER_ID}/my-events`, {
+      method: 'POST', cookie: user, body: { eventId: MY_EVENTS_ID, status: 'INTERESTED' },
+    });
+    assert.equal(res.status, 201);
+    const body = await res.json();
+    assert.equal(body.success, true);
+    assert.deepEqual(body.data, { eventId: MY_EVENTS_ID, status: 'INTERESTED' });
+
+    const mine = await (await api(`/users/${USER_ID}/my-events`, { cookie: user })).json();
+    assert.equal(mine.data.find((e) => e.eventID === MY_EVENTS_ID)?.myEventStatus, 'INTERESTED');
+  });
+
+  it('refuses RESERVED before reserving and PURCHASED before paying (400 VALIDATION_ERROR)', async () => {
+    const reservedRes = await api(`/users/${USER_ID}/my-events`, {
+      method: 'POST', cookie: user, body: { eventId: MY_EVENTS_ID, status: 'RESERVED' },
+    });
+    assert.equal(reservedRes.status, 400);
+    const reservedBody = await reservedRes.json();
+    assert.equal(reservedBody.error, 'VALIDATION_ERROR');
+    assert.match(reservedBody.message, /Reserve the event first/i);
+
+    const purchasedRes = await api(`/users/${USER_ID}/my-events`, {
+      method: 'POST', cookie: user, body: { eventId: MY_EVENTS_ID, status: 'PURCHASED' },
+    });
+    assert.equal(purchasedRes.status, 400);
+    const purchasedBody = await purchasedRes.json();
+    assert.equal(purchasedBody.error, 'VALIDATION_ERROR');
+    assert.match(purchasedBody.message, /Complete payment first/i);
+  });
+
+  it('accepts RESERVED after reserving and PURCHASED after paying (201)', async () => {
+    const reserve = await api(`/users/${USER_ID}/events/${MY_EVENTS_ID}/reservation`, {
+      method: 'POST', cookie: user, body: { numberOfTickets: 1 },
+    });
+    assert.equal(reserve.status, 201);
+
+    const markReserved = await api(`/users/${USER_ID}/my-events`, {
+      method: 'POST', cookie: user, body: { eventId: MY_EVENTS_ID, status: 'RESERVED' },
+    });
+    assert.equal(markReserved.status, 201);
+    assert.deepEqual((await markReserved.json()).data, { eventId: MY_EVENTS_ID, status: 'RESERVED' });
+
+    const pay = await api(`/users/${USER_ID}/events/${MY_EVENTS_ID}/payment`, {
+      method: 'POST', cookie: user, body: { numberOfTickets: 1, paymentMethod: 'CARD' },
+    });
+    assert.equal(pay.status, 201);
+
+    const markPurchased = await api(`/users/${USER_ID}/my-events`, {
+      method: 'POST', cookie: user, body: { eventId: MY_EVENTS_ID, status: 'PURCHASED' },
+    });
+    assert.equal(markPurchased.status, 201);
+    assert.deepEqual((await markPurchased.json()).data, { eventId: MY_EVENTS_ID, status: 'PURCHASED' });
+  });
+});
+
+describe('user-events business rules', () => {
+  it('returns 404 NOT_FOUND for unpublished (PENDING / REJECTED) events', async () => {
+    const unpublishedCalls = [
+      ['PUT', `/users/${USER_ID}/events/${PENDING_ID}`, { interest: true }],
+      ['POST', `/users/${USER_ID}/my-events`, { eventId: PENDING_ID, status: 'INTERESTED' }],
+      ['POST', `/users/${USER_ID}/events/${PENDING_ID}/reservation`, { numberOfTickets: 1 }],
+      ['POST', `/users/${USER_ID}/events/${PENDING_ID}/payment`, { numberOfTickets: 1, paymentMethod: 'CARD' }],
+      ['PUT', `/users/${USER_ID}/past-events/${REJECTED_ID}`, { rating: 4 }],
+    ];
+    for (const [method, path, body] of unpublishedCalls) {
+      const res = await api(path, { method, cookie: user, body });
+      assert.equal(res.status, 404, `${method} ${path}`);
+      assert.equal((await res.json()).error, 'NOT_FOUND');
+    }
+  });
+
+  it('updates the existing interest row when withdrawing and re-declaring interest', async () => {
+    const first = await api(`/users/${USER_ID}/events/${INTEREST_ID}`, {
+      method: 'PUT', cookie: user, body: { interest: true },
+    });
+    assert.equal(first.status, 200);
+    assert.equal((await first.json()).data.interested, true);
+    let mine = await (await api(`/users/${USER_ID}/my-events`, { cookie: user })).json();
+    assert.equal(mine.data.find((e) => e.eventID === INTEREST_ID)?.myEventStatus, 'INTERESTED');
+
+    const withdraw = await api(`/users/${USER_ID}/events/${INTEREST_ID}`, {
+      method: 'PUT', cookie: user, body: { interest: false },
+    });
+    assert.equal(withdraw.status, 200);
+    assert.equal((await withdraw.json()).data.interested, false);
+    mine = await (await api(`/users/${USER_ID}/my-events`, { cookie: user })).json();
+    assert.equal(mine.data.find((e) => e.eventID === INTEREST_ID), undefined);
+
+    const redeclare = await api(`/users/${USER_ID}/events/${INTEREST_ID}`, {
+      method: 'PUT', cookie: user, body: { interest: true },
+    });
+    assert.equal(redeclare.status, 200);
+    assert.equal((await redeclare.json()).data.interested, true);
+    mine = await (await api(`/users/${USER_ID}/my-events`, { cookie: user })).json();
+    assert.equal(mine.data.find((e) => e.eventID === INTEREST_ID)?.myEventStatus, 'INTERESTED');
+    assert.equal(interests.filter((i) => i.userId === Number(USER_ID) && i.eventId === INTEREST_ID).length, 1);
+  });
+
+  it('refuses a duplicate reservation when the user already reserved or paid (409 CONFLICT)', async () => {
+    const firstReserve = await api(`/users/${USER_ID}/events/${DUP_RESERVE_ID}/reservation`, {
+      method: 'POST', cookie: user, body: { numberOfTickets: 1 },
+    });
+    assert.equal(firstReserve.status, 201);
+
+    const dupReserve = await api(`/users/${USER_ID}/events/${DUP_RESERVE_ID}/reservation`, {
+      method: 'POST', cookie: user, body: { numberOfTickets: 1 },
+    });
+    assert.equal(dupReserve.status, 409);
+    assert.equal((await dupReserve.json()).error, 'CONFLICT');
+
+    const pay = await api(`/users/${USER_ID}/events/${DUP_RESERVE_ID}/payment`, {
+      method: 'POST', cookie: user, body: { numberOfTickets: 1, paymentMethod: 'CARD' },
+    });
+    assert.equal(pay.status, 201);
+
+    const reserveAfterPay = await api(`/users/${USER_ID}/events/${DUP_RESERVE_ID}/reservation`, {
+      method: 'POST', cookie: user, body: { numberOfTickets: 1 },
+    });
+    assert.equal(reserveAfterPay.status, 409);
+    assert.equal((await reserveAfterPay.json()).error, 'CONFLICT');
+  });
+
+  it('overwrites an existing rating when re-rating a past event instead of duplicating it', async () => {
+    payments.push({
+      id: 99002, userId: Number(USER_ID), eventId: RERATE_ID, numberOfTickets: 1, paymentMethod: 'CARD', amount: 10, qrCode: 'QR-RERATE', paidAt: '1999-12-31',
+    });
+
+    const firstRate = await api(`/users/${USER_ID}/past-events/${RERATE_ID}`, {
+      method: 'PUT', cookie: user, body: { rating: 2 },
+    });
+    assert.equal(firstRate.status, 200);
+    const firstData = (await firstRate.json()).data;
+    assert.equal(firstData.rating, 2);
+    assert.equal(firstData.averageRating, 2);
+
+    const secondRate = await api(`/users/${USER_ID}/past-events/${RERATE_ID}`, {
+      method: 'PUT', cookie: user, body: { rating: 5 },
+    });
+    assert.equal(secondRate.status, 200);
+    const secondData = (await secondRate.json()).data;
+    assert.equal(secondData.rating, 5);
+    assert.equal(secondData.averageRating, 5);
+
+    assert.equal(ratings.filter((r) => r.userId === Number(USER_ID) && r.eventId === RERATE_ID).length, 1);
   });
 });

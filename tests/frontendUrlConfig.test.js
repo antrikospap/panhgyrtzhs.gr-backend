@@ -50,4 +50,40 @@ describe('FRONTEND_URL at startup', () => {
     const { ok, output } = loadAuthConfig({ NODE_ENV: 'test' });
     assert.equal(ok, true, output);
   });
+
+  it('refuses malformed FRONTEND_URL syntax', () => {
+    const { ok, output } = loadAuthConfig({ NODE_ENV: 'development', FRONTEND_URL: 'not a url' });
+    assert.equal(ok, false);
+    assert.match(output, /not a valid URL/);
+  });
+
+  it('refuses non-http(s) protocols in FRONTEND_URL', () => {
+    const { ok, output } = loadAuthConfig({ NODE_ENV: 'development', FRONTEND_URL: 'ftp://panhgyrtzhs.gr' });
+    assert.equal(ok, false);
+    assert.match(output, /must use http:\/\/ or https:\/\//);
+  });
+
+  it('refuses FRONTEND_URL with query, fragment or credentials', () => {
+    for (const bad of [
+      'https://panhgyrtzhs.gr?a=1',
+      'https://panhgyrtzhs.gr#top',
+      'https://user:pass@panhgyrtzhs.gr',
+    ]) {
+      const { ok, output } = loadAuthConfig({ NODE_ENV: 'development', FRONTEND_URL: bad });
+      assert.equal(ok, false, bad);
+      assert.match(output, /without query, fragment or credentials/);
+    }
+  });
+
+  it('refuses plain http:// FRONTEND_URL in production', () => {
+    const { ok, output } = loadAuthConfig({
+      NODE_ENV: 'production',
+      EMAIL_TRANSPORT: 'disabled',
+      BETTER_AUTH_URL: 'https://api.panhgyrtzhs.gr',
+      TRUSTED_ORIGINS: 'https://panhgyrtzhs.gr',
+      FRONTEND_URL: 'http://panhgyrtzhs.gr',
+    });
+    assert.equal(ok, false);
+    assert.match(output, /must use https:\/\/ in production/);
+  });
 });
