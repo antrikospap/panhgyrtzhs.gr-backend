@@ -167,7 +167,7 @@ Best-rated published events of the previous week (up to 5) · upcoming published
 (up to 5). → `200` `data: Event[]`.
 
 **Event object:** `eventID, eventTitle, providerId, provider, description, date (YYYY-MM-DD), time
-(HH:MM, Greek time), imgEvent (https URL), location, region, price, capacity, ticketsSold, rating
+(HH:MM, Greek time), imgEvent (https URL or /images/events/<filename>, may be empty), location, region, price, capacity, ticketsSold, rating
 (0-5), category, status (PENDING|APPROVED|REJECTED)`.
 
 ---
@@ -307,11 +307,12 @@ Rules:
 | `DELETE /providers/{providerid}/events/{eventid}` | — | Providers: PENDING/REJECTED only. A published event → `409 DELETION_REQUEST_REQUIRED` |
 | `POST /providers/{providerid}/events/{eventid}/deletion-requests` | `{ "reason": "≤1000 chars" }` | `201`; published events only (`409 DELETION_REQUEST_NOT_NEEDED` / `DELETION_ALREADY_REQUESTED`) |
 | `GET /providers/{providerid}/deletion-requests` | — | The provider's requests and their outcome |
+| `POST /providers/{providerid}/event-images` | `multipart/form-data`, field `image` | `201` `data: { url, key }`; pass `url` as `imgEvent`. JPEG, PNG or WebP up to 5 MB (`400 INVALID_IMAGE`, `413 PAYLOAD_TOO_LARGE`); `503 IMAGE_UPLOAD_UNAVAILABLE` when uploads are disabled (production without `IMAGE_STORAGE=r2`) |
 
 **EventInput:** `eventTitle` (≤150), `date` (`YYYY-MM-DD`, not in the past), `time` (`HH:MM`),
-`imgEvent` (https URL), `location` (≤150), `region` (≤100), `price` (number ≥ 0), `capacity`
-(integer ≥ 1), `category` (enum), `description` (optional, ≤2000). On create every field except
-`description` is required.
+`imgEvent` (optional; https URL or `/images/events/<filename>`), `location` (≤150), `region` (≤100),
+`price` (number ≥ 0), `capacity` (integer ≥ 1), `category` (enum), `description` (optional, ≤2000).
+On create every field except `imgEvent` and `description` is required.
 - `status`, `providerId`, `provider`, `ticketsSold` and `rating` are **admin-only**
   (`403 FORBIDDEN_FIELD` for a provider).
 - `eventID` can never be set (`400 IMMUTABLE_FIELD`), and any other field gets `400 UNKNOWN_FIELD`.
