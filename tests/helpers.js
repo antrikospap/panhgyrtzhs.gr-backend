@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 process.env.NODE_ENV = 'test';
 process.env.BETTER_AUTH_SECRET ??= randomBytes(32).toString('base64');
 process.env.RATE_LIMIT_MAX ??= '1000';
+process.env.IMAGE_RATE_LIMIT_MAX ??= '1000';
 /** The frontend origin the tests act as (CORS and the origin check trust it). */
 export const FRONTEND_ORIGIN = 'http://localhost:5173';
 process.env.TRUSTED_ORIGINS ??= FRONTEND_ORIGIN;

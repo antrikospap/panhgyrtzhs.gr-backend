@@ -7,7 +7,7 @@ import path from 'path';
 import routes from './routes/index.js';
 import { logger } from './middleware/logger.js';
 import { errorHandler, AppError } from './middleware/errorHandler.js';
-import { securityHeaders, compressResponses, apiLimiter, originCheck, isAllowedOrigin } from './middleware/security.js';
+import { securityHeaders, compressResponses, apiLimiter, imageLimiter, originCheck, isAllowedOrigin } from './middleware/security.js';
 import { resolveTrustProxy } from './config/proxy.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -58,7 +58,7 @@ app.use(originCheck);
 
 app.use(
   '/images/events',
-  apiLimiter,
+  imageLimiter,
   express.static(path.join(__dirname, 'public', 'images', 'events'), {
     maxAge: '1d',
     dotfiles: 'deny',

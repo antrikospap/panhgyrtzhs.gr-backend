@@ -68,7 +68,8 @@ ever changes data**.
 ### 2.5 Rate limits (`429 TOO_MANY_REQUESTS`)
 | Limit | Default | Counted per |
 |---|---|---|
-| Every request (`RATE_LIMIT_MAX`) | 100 / 15 min | IP |
+| Every API request (`RATE_LIMIT_MAX`) | 1000 / 15 min | IP |
+| Event images, `/images/events/…` (`IMAGE_RATE_LIMIT_MAX`) | 2000 / 15 min | IP |
 | Failed logins | 10 / 15 min IP, 5 / 15 min per email or username | IP, account |
 | Sign-ups (`/usersignup`, `/providersignup`) | 5 / 15 min | IP |
 | Requests that send an email | 5 / 15 min IP, 3 / 15 min per target email | IP, recipient |

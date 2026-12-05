@@ -172,7 +172,7 @@
           "Events"
         ],
         "summary": "Get a locally hosted event image",
-        "description": "Static files from `public/images/events/`. Events whose `imgEvent` is a local `/images/events/<filename>` path are shown with this URL, prefixed by the API's base URL. Public (no session), cacheable for 1 day, sent with `Cross-Origin-Resource-Policy: cross-origin` so the frontend on another origin can display it. Counts towards the global API rate limit.\n",
+        "description": "Static files from `public/images/events/`. Events whose `imgEvent` is a local `/images/events/<filename>` path are shown with this URL, prefixed by the API's base URL. Public (no session), cacheable for 1 day, sent with `Cross-Origin-Resource-Policy: cross-origin` so the frontend on another origin can display it. Rate limited per IP with its own counter (IMAGE_RATE_LIMIT_MAX, default 2000 per 15 minutes), separate from the API limit.\n",
         "operationId": "getEventImage",
         "parameters": [
           {
@@ -202,7 +202,7 @@
             "description": "No such image (NOT_FOUND)."
           },
           "429": {
-            "description": "Global API rate limit exceeded."
+            "description": "Image rate limit exceeded."
           }
         }
       }
