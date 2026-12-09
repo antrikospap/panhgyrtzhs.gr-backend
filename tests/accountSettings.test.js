@@ -313,9 +313,18 @@ describe('DELETE /users/{username}', () => {
     assert.equal((await res.json()).error, 'ACCOUNT_HAS_EVENTS');
 
     const admin = await sessionCookieForMockUser(1);
-    const last = await api('/users/admin_maria', { method: 'DELETE', cookie: admin, body: { current_password: 'x' } });
-    assert.equal(last.status, 409);
-    assert.equal((await last.json()).error, 'LAST_ADMIN');
+    const otherAdmins = authDb.user.filter((u) => u.role === 'ADMIN' && u.id !== '1');
+    const previousBanState = otherAdmins.map((u) => u.isBanned);
+    for (const otherAdmin of otherAdmins) otherAdmin.isBanned = true;
+    try {
+      const last = await api('/users/admin_maria', { method: 'DELETE', cookie: admin, body: { current_password: 'x' } });
+      assert.equal(last.status, 409);
+      assert.equal((await last.json()).error, 'LAST_ADMIN');
+    } finally {
+      otherAdmins.forEach((otherAdmin, idx) => {
+        otherAdmin.isBanned = previousBanState[idx];
+      });
+    }
   });
 });
 

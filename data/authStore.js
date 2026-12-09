@@ -1,17 +1,18 @@
 import { users } from './users.js';
 import { usersCred } from './users_cred.js';
+import { mockSessions } from './mockSessions.js';
 
 /**
  * In-memory tables backing Better Auth's memory adapter (config/auth.js).
  * Mock data only: everything lives in memory and is lost when the server restarts.
  *
- * Seeded at startup from the mock users (data/users.js) and their Argon2id credentials
- * (data/users_cred.js), so that existing emails and usernames are already taken and
- * the mock users can sign in with their dev passwords once login is implemented.
+ * Seeded at startup from the mock users (data/users.js), their Argon2id credentials
+ * (data/users_cred.js), and pre-seeded device sessions (data/mockSessions.js).
  * Better Auth stores ids as strings; the numeric mock ids are kept as their string form ("1", "2", ...).
  */
 
 const SEEDED_AT = new Date();
+const SESSION_EXPIRES_AT = new Date(SEEDED_AT.getTime() + 7 * 24 * 60 * 60 * 1000);
 
 /**
  * @param {import('./users.js').User} user
@@ -49,11 +50,28 @@ function toCredentialAccount(cred) {
   };
 }
 
+/**
+ * @param {import('./mockSessions.js').MockSession} session
+ * @returns {Object} Better Auth `session` row
+ */
+function toAuthSession(session) {
+  return {
+    id: session.id,
+    userId: session.userId,
+    token: session.token,
+    expiresAt: SESSION_EXPIRES_AT,
+    ipAddress: session.ipAddress,
+    userAgent: session.userAgent,
+    createdAt: SEEDED_AT,
+    updatedAt: SEEDED_AT,
+  };
+}
+
 /** Better Auth tables: user, account, session, verification. */
 export const authDb = {
   user: users.map(toAuthUser),
   account: usersCred.map(toCredentialAccount),
-  session: [],
+  session: mockSessions.map(toAuthSession),
   verification: [],
 };
 

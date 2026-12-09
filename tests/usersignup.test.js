@@ -119,7 +119,7 @@ describe('POST /usersignup', () => {
 
   it('adds a numeric-id profile to the users collection', () => {
     const profile = users.find((u) => u.email === email);
-    assert.deepEqual(profile, { id: 11, username: 'giorgos_p', email, role: 'USER', isBanned: false });
+    assert.deepEqual(profile, { id: 30, username: 'giorgos_p', email, role: 'USER', isBanned: false });
   });
 
   it('emails a verification link to the frontend /verify-email page (never to the API)', () => {
