@@ -1,14 +1,14 @@
 /**
  * Local dev/testing helper: signs the pre-seeded mock sessions in data/mockSessions.js using
- * BETTER_AUTH_SECRET from .env and writes the resulting <token>, <signature>, and cookie values
- * to local git-ignored JSON files for manual testing / Cypress fixtures.
+ * BETTER_AUTH_SECRET from .env and writes the resulting <token, signature> pairs to:
+ *   - panhgyrtzhs.gr-backend/data/mock-session-cookies.local.json (full details for manual testing)
+ *   - panhgyrtzhs.gr-frontend/cypress.env.json (merges into "mockSessionCookies" for Cypress)
  *
  * Run with: node scripts/generate-mock-cookies.js
  * Never prints BETTER_AUTH_SECRET.
  */
-import 'dotenv/config';
 import { createHmac } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { users } from '../data/users.js';
@@ -18,8 +18,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BACKEND_DIR = path.join(__dirname, '..');
 const FRONTEND_DIR = path.join(BACKEND_DIR, '..', 'panhgyrtzhs.gr-frontend');
 
+const ENV_FILE = path.join(BACKEND_DIR, '.env');
+if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
+
 const BACKEND_COOKIE_FILE = path.join(BACKEND_DIR, 'data', 'mock-session-cookies.local.json');
-const FRONTEND_FIXTURE_FILE = path.join(FRONTEND_DIR, 'cypress', 'fixtures', 'mock-session-cookies.local.json');
+const FRONTEND_CYPRESS_ENV_FILE = path.join(FRONTEND_DIR, 'cypress.env.json');
+const FRONTEND_CYPRESS_ENV_EXAMPLE = path.join(FRONTEND_DIR, 'cypress.env.example.json');
 const COOKIE_NAME = 'better-auth.session_token';
 
 function signToken(token, secret) {
@@ -80,9 +84,23 @@ function main() {
   const outputs = [BACKEND_COOKIE_FILE];
 
   if (existsSync(FRONTEND_DIR)) {
-    mkdirSync(path.dirname(FRONTEND_FIXTURE_FILE), { recursive: true });
-    writeFileSync(FRONTEND_FIXTURE_FILE, json, 'utf-8');
-    outputs.push(FRONTEND_FIXTURE_FILE);
+    let existingEnv = {};
+    if (existsSync(FRONTEND_CYPRESS_ENV_FILE)) {
+      existingEnv = JSON.parse(readFileSync(FRONTEND_CYPRESS_ENV_FILE, 'utf-8'));
+    } else if (existsSync(FRONTEND_CYPRESS_ENV_EXAMPLE)) {
+      existingEnv = JSON.parse(readFileSync(FRONTEND_CYPRESS_ENV_EXAMPLE, 'utf-8'));
+    }
+
+    const mockSessionCookies = Object.fromEntries(
+      [...grouped.values()].map((entry) => [
+        entry.username,
+        entry.sessions.map(({ token, signature }) => ({ token, signature })),
+      ]),
+    );
+
+    const updatedEnv = { ...existingEnv, mockSessionCookies };
+    writeFileSync(FRONTEND_CYPRESS_ENV_FILE, `${JSON.stringify(updatedEnv, null, 2)}\n`, 'utf-8');
+    outputs.push(FRONTEND_CYPRESS_ENV_FILE);
   }
 
   console.log(`Generated ${mockSessions.length} signed session cookies for ${grouped.size} users.`);
