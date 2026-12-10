@@ -9,10 +9,19 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { events } = await import('../data/events.js');
+const { todayInGreece } = await import('../utils/helpers.js');
+
+const athens = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Athens' });
+
+function dateIn(days) {
+  const todayStr = todayInGreece();
+  const [y, m, d] = todayStr.split('-').map(Number);
+  return athens.format(new Date(Date.UTC(y, m - 1, d + days)));
+}
 
 const validEvent = () => ({
   eventTitle: 'Γιορτή Τσίπουρου',
-  date: '2027-10-05',
+  date: dateIn(30),
   time: '20:30',
   imgEvent: 'https://panhgyrtzhs.gr/images/events/tsipouro.jpg',
   location: 'Λευκός Πύργος',

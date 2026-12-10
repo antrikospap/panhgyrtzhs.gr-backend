@@ -17,9 +17,17 @@ const PROVIDER = { id: 5, role: 'PROVIDER' };
 const USER = { id: 2, role: 'USER' };
 const ADMIN = { id: 1, role: 'ADMIN' };
 
+const athens = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Athens' });
+
+function dateIn(days) {
+  const todayStr = todayInGreece();
+  const [y, m, d] = todayStr.split('-').map(Number);
+  return athens.format(new Date(Date.UTC(y, m - 1, d + days)));
+}
+
 const validInput = () => ({
   eventTitle: 'Πανηγύρι Αγίου Νικολάου',
-  date: '2027-08-10',
+  date: dateIn(30),
   time: '21:00',
   imgEvent: 'https://panhgyrtzhs.gr/images/events/new.jpg',
   location: 'Πλατεία',
@@ -213,12 +221,12 @@ describe('getRecommendedEvents & getBestEvents', () => {
     );
     const soldOut = service.createEvent(
       5,
-      { ...validInput(), date: '2099-09-01', capacity: 10, ticketsSold: 10, status: 'APPROVED' },
+      { ...validInput(), date: dateIn(60), capacity: 10, ticketsSold: 10, status: 'APPROVED' },
       ADMIN,
     );
     const available = service.createEvent(
       5,
-      { ...validInput(), date: '2099-09-02', capacity: 10, ticketsSold: 5, status: 'APPROVED' },
+      { ...validInput(), date: dateIn(61), capacity: 10, ticketsSold: 5, status: 'APPROVED' },
       ADMIN,
     );
 
@@ -261,7 +269,7 @@ describe('past start time check for non-admins', () => {
     const todayStr = todayInGreece();
     assertAppError(() => service.createEvent(5, { ...validInput(), date: todayStr, time: '00:00' }, PROVIDER), 400, 'VALIDATION_ERROR');
 
-    const pending = service.createEvent(5, { ...validInput(), date: '2099-10-01', time: '20:00' }, PROVIDER);
+    const pending = service.createEvent(5, { ...validInput(), date: dateIn(90), time: '20:00' }, PROVIDER);
     assertAppError(() => service.updateEvent(pending.eventID, { date: todayStr, time: '00:00' }, PROVIDER), 400, 'VALIDATION_ERROR');
 
     const byAdmin = service.createEvent(5, { ...validInput(), date: todayStr, time: '00:00' }, ADMIN);
